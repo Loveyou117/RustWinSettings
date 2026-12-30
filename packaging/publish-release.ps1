@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "0.1.0"
+    [string]$Version = "0.1.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,7 +24,8 @@ $assets = @(
     "dist\RustWinSettings-$Version-x64-setup.exe",
     "dist\RustWinSettings-$Version-x64-portable.zip",
     "dist\RustWinSettings-$Version-x64.exe",
-    "dist\SHA256SUMS.txt"
+    "dist\SHA256SUMS.txt",
+    "dist\release-notes.zh-CN.md"
 )
 foreach ($a in $assets) {
     if (-not (Test-Path $a)) { throw "缺少发布文件: $a（请先运行 .\packaging\build-release.ps1 -Version $Version）" }

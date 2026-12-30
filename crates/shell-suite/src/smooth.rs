@@ -155,8 +155,13 @@ fn write_toml_item(sec: &str, key: &str, item: Item) -> Result<()> {
         doc[sec] = toml_edit::table();
     }
     doc[sec][key] = item;
-    std::fs::write(&path, doc.to_string())
-        .with_context(|| format!("写入 {} 失败", path.display()))?;
+    std::fs::write(&path, doc.to_string()).with_context(|| {
+        rws_core::t_cur_owned(
+            format!("写入 {} 失败", path.display()),
+            format!("寫入 {} 失敗", path.display()),
+            format!("Failed to write {}", path.display()),
+        )
+    })?;
     Ok(())
 }
 
@@ -174,7 +179,9 @@ pub fn set_smooth_float(sec: &str, key: &str, v: f64) -> Result<()> {
 
 pub fn bind_this_app_as_smooth_settings() -> Result<String> {
     let current = std::env::current_exe()
-        .context("无法获取当前程序路径")?
+        .with_context(|| {
+            rws_core::t_cur("无法获取当前程序路径", "無法取得目前程式路徑", "Failed to locate current executable")
+        })?
         .to_string_lossy()
         .to_string();
     set_smooth_str("tools", "settings", &current)?;

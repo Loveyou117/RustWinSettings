@@ -24,7 +24,7 @@ fn http_agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(10))
         .timeout_read(std::time::Duration::from_secs(30))
-        .user_agent("RustWinSettings-Updater/0.1.0")
+        .user_agent(&format!("RustWinSettings-Updater/{}", APP_VERSION))
         .build()
 }
 
@@ -62,7 +62,13 @@ pub fn fetch_latest_github_release(owner: &str, repo: &str, current_version: &st
     let resp = agent
         .get(&latest_url)
         .call()
-        .with_context(|| format!("连接 GitHub 失败 ({})", latest_url))?;
+        .with_context(|| {
+            rws_core::t_cur_owned(
+                format!("连接 GitHub 失败 ({})", latest_url),
+                format!("連線 GitHub 失敗 ({})", latest_url),
+                format!("Failed to connect to GitHub ({})", latest_url),
+            )
+        })?;
     let final_url = resp.get_url().to_string();
 
     let tag = if let Some(idx) = final_url.find("/releases/tag/") {
@@ -72,11 +78,25 @@ pub fn fetch_latest_github_release(owner: &str, repo: &str, current_version: &st
             .unwrap_or("")
             .to_string()
     } else {
-        return Err(anyhow!("仓库 {}/{} 尚未发布任何 Release", owner, repo));
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("仓库 {}/{} 尚未发布任何 Release", owner, repo),
+                format!("儲存庫 {}/{} 尚未發佈任何 Release", owner, repo),
+                format!("Repository {}/{} has no published releases yet", owner, repo),
+            )
+        ));
     };
 
     if tag.is_empty() {
-        return Err(anyhow!("未解析到有效 Release 版本标签"));
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "未解析到有效 Release 版本标签",
+                "未解析到有效 Release 版本標籤",
+                "Could not parse a valid Release version tag",
+            )
+        ));
     }
 
     let expanded_url = format!(
@@ -86,7 +106,13 @@ pub fn fetch_latest_github_release(owner: &str, repo: &str, current_version: &st
     let assets_html = agent
         .get(&expanded_url)
         .call()
-        .with_context(|| format!("拉取 Release 资源列表失败 ({})", expanded_url))?
+        .with_context(|| {
+            rws_core::t_cur_owned(
+                format!("拉取 Release 资源列表失败 ({})", expanded_url),
+                format!("拉取 Release 資源清單失敗 ({})", expanded_url),
+                format!("Failed to fetch Release asset list ({})", expanded_url),
+            )
+        })?
         .into_string()
         .unwrap_or_default();
 
@@ -131,13 +157,19 @@ where
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(60))
-        .user_agent("RustWinSettings-Updater/0.1.0")
+        .user_agent(&format!("RustWinSettings-Updater/{}", APP_VERSION))
         .build();
 
     let resp = agent
         .get(url)
         .call()
-        .with_context(|| format!("下载失败: {}", url))?;
+        .with_context(|| {
+            rws_core::t_cur_owned(
+                format!("下载失败: {}", url),
+                format!("下載失敗: {}", url),
+                format!("Download failed: {}", url),
+            )
+        })?;
 
     let total: Option<u64> = resp
         .header("Content-Length")
@@ -207,8 +239,16 @@ pub fn download_and_apply_hot_update<F>(release: &ReleaseInfo, mut on_progress: 
 where
     F: FnMut(u64, Option<u64>),
 {
-    let asset = pick_self_update_asset(release)
-        .ok_or_else(|| anyhow!("该 Release 未包含适用于当前架构的 Windows 更新包"))?;
+    let asset = pick_self_update_asset(release).ok_or_else(|| {
+        anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "该 Release 未包含适用于当前架构的 Windows 更新包",
+                "此 Release 未包含適用於目前架構的 Windows 更新包",
+                "This Release has no compatible Windows update package for this architecture",
+            )
+        )
+    })?;
 
     let temp_dir = std::env::temp_dir().join("rws-update");
     std::fs::create_dir_all(&temp_dir)?;
@@ -231,7 +271,14 @@ where
                             && !expected.eq_ignore_ascii_case(&actual_sha)
                         {
                             let _ = std::fs::remove_file(&downloaded_path);
-                            return Err(anyhow!("更新包 SHA256 校验不匹配，已中止更新！"));
+                            return Err(anyhow!(
+                                "{}",
+                                rws_core::t_cur(
+                                    "更新包 SHA256 校验不匹配，已中止更新！",
+                                    "更新包 SHA256 校驗不符，已中止更新！",
+                                    "Update package SHA256 checksum mismatch — update aborted!",
+                                )
+                            ));
                         }
                     }
                 }
@@ -239,10 +286,17 @@ where
         }
     }
 
-    let current_exe = std::env::current_exe().context("无法获取当前程序路径")?;
+    let current_exe = std::env::current_exe().with_context(|| {
+        rws_core::t_cur("无法获取当前程序路径", "無法取得目前程式路徑", "Failed to locate current executable")
+    })?;
     let install_dir = current_exe
         .parent()
-        .ok_or_else(|| anyhow!("无法定位安装目录"))?
+        .ok_or_else(|| {
+            anyhow!(
+                "{}",
+                rws_core::t_cur("无法定位安装目录", "無法定位安裝目錄", "Failed to locate installation folder")
+            )
+        })?
         .to_path_buf();
 
     let name_l = asset.name.to_lowercase();
@@ -290,8 +344,16 @@ where
             }
         }
         let _ = std::fs::remove_file(&downloaded_path);
-        find_exe_in_dir(&extract_dir, "rustwinsettings.exe")
-            .ok_or_else(|| anyhow!("便携更新包内未找到 RustWinSettings.exe"))?
+        find_exe_in_dir(&extract_dir, "rustwinsettings.exe").ok_or_else(|| {
+            anyhow!(
+                "{}",
+                rws_core::t_cur(
+                    "便携更新包内未找到 RustWinSettings.exe",
+                    "可攜更新包內找不到 RustWinSettings.exe",
+                    "RustWinSettings.exe not found inside portable update archive",
+                )
+            )
+        })?
     } else {
         downloaded_path
     };

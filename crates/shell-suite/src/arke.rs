@@ -121,8 +121,13 @@ pub fn set_arke_bool(key: &str, value: bool) -> Result<()> {
     if let Some(obj) = v.as_object_mut() {
         obj.insert(key.into(), Value::Bool(value));
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&v)?)
-        .with_context(|| format!("写入 {} 失败", path.display()))?;
+    std::fs::write(&path, serde_json::to_string_pretty(&v)?).with_context(|| {
+        rws_core::t_cur_owned(
+            format!("写入 {} 失败", path.display()),
+            format!("寫入 {} 失敗", path.display()),
+            format!("Failed to write {}", path.display()),
+        )
+    })?;
     Ok(())
 }
 
@@ -135,8 +140,13 @@ pub fn set_arke_string(key: &str, value: &str) -> Result<()> {
     if let Some(obj) = v.as_object_mut() {
         obj.insert(key.into(), Value::String(value.into()));
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&v)?)
-        .with_context(|| format!("写入 {} 失败", path.display()))?;
+    std::fs::write(&path, serde_json::to_string_pretty(&v)?).with_context(|| {
+        rws_core::t_cur_owned(
+            format!("写入 {} 失败", path.display()),
+            format!("寫入 {} 失敗", path.display()),
+            format!("Failed to write {}", path.display()),
+        )
+    })?;
     Ok(())
 }
 

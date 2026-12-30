@@ -1,4 +1,4 @@
-use crate::reg::to_wide;
+use crate::reg::{hidden_cmd, to_wide};
 use anyhow::{Result, anyhow};
 use windows::Win32::Graphics::Gdi::{
     CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, CreateDCW, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
@@ -88,7 +88,14 @@ pub fn apply_display_mode(device_name: &str, width: u32, height: u32, refresh_hz
     if res == DISP_CHANGE_SUCCESSFUL {
         Ok(())
     } else {
-        Err(anyhow!("切换显示模式失败（错误码 {:?}）", res))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("切换显示模式失败（错误码 {:?}）", res),
+                format!("切換顯示模式失敗（錯誤碼 {:?}）", res),
+                format!("Failed to change display mode (code {:?})", res),
+            )
+        ))
     }
 }
 
@@ -99,7 +106,10 @@ pub fn apply_night_light_gamma(enabled: bool, strength: u32) -> Result<()> {
     unsafe {
         let hdc = CreateDCW(PCWSTR(driver.as_ptr()), PCWSTR::null(), PCWSTR::null(), None);
         if hdc.is_invalid() {
-            return Err(anyhow!("无法获取显示器 DC"));
+            return Err(anyhow!(
+                "{}",
+                rws_core::t_cur("无法获取显示器 DC", "無法取得顯示器 DC", "Failed to acquire display DC")
+            ));
         }
         let s = if enabled {
             (strength.clamp(10, 75) as f32) / 100.0
@@ -122,7 +132,14 @@ pub fn apply_night_light_gamma(enabled: bool, strength: u32) -> Result<()> {
         if ok {
             Ok(())
         } else {
-            Err(anyhow!("显卡驱动不支持 GDI Gamma 色温调节"))
+            Err(anyhow!(
+                "{}",
+                rws_core::t_cur(
+                    "显卡驱动不支持 GDI Gamma 色温调节",
+                    "顯示卡驅動不支援 GDI Gamma 色溫調整",
+                    "Display driver does not support GDI Gamma color adjustment",
+                )
+            ))
         }
     }
 }
@@ -130,7 +147,7 @@ pub fn apply_night_light_gamma(enabled: bool, strength: u32) -> Result<()> {
 /// Sets internal laptop display brightness via WMI (gracefully reports error on desktop DDC-less monitors).
 pub fn set_laptop_brightness(percent: u32) -> Result<()> {
     let p = percent.min(100);
-    let out = std::process::Command::new("powershell")
+    let out = hidden_cmd("powershell")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -138,7 +155,7 @@ pub fn set_laptop_brightness(percent: u32) -> Result<()> {
             "Hidden",
             "-Command",
             &format!(
-                "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{})",
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{})",
                 p
             ),
         ])
@@ -146,6 +163,13 @@ pub fn set_laptop_brightness(percent: u32) -> Result<()> {
     if out.status.success() {
         Ok(())
     } else {
-        Err(anyhow!("当前外接显示器不支持 WMI 亮度接口（台式机请使用显示器 OSD 或夜间色温）"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "当前外接显示器不支持 WMI 亮度接口（台式机请使用显示器 OSD 或夜间色温）",
+                "目前外接顯示器不支援 WMI 亮度介面（桌機請使用顯示器 OSD 或夜間光線）",
+                "External monitor does not support WMI brightness (use monitor OSD or Night light)",
+            )
+        ))
     }
 }

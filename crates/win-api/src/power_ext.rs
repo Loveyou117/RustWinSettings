@@ -1,6 +1,5 @@
-use crate::reg::{Hive, read_dword, read_string, write_dword};
+use crate::reg::{Hive, hidden_cmd, read_dword, read_string, write_dword};
 use anyhow::{Result, anyhow};
-use std::process::Command;
 use windows::Win32::System::Power::{
     PowerGetActiveScheme, PowerReadACValueIndex, PowerReadDCValueIndex, PowerSetActiveScheme,
     PowerWriteACValueIndex, PowerWriteDCValueIndex,
@@ -77,7 +76,12 @@ pub fn query_power_timeouts() -> PowerTimeouts {
 }
 
 pub fn set_display_timeout_mins(ac_mins: u32, dc_mins: u32) -> Result<()> {
-    let scheme = active_scheme_guid().ok_or_else(|| anyhow!("无法读取当前激活电源计划"))?;
+    let scheme = active_scheme_guid().ok_or_else(|| {
+        anyhow!(
+            "{}",
+            rws_core::t_cur("无法读取当前激活电源计划", "無法讀取目前使用中的電源計畫", "Unable to read active power plan")
+        )
+    })?;
     unsafe {
         let _ = PowerWriteACValueIndex(None, &scheme, Some(&SUB_VIDEO), Some(&VIDEO_IDLE), ac_mins * 60);
         let _ = PowerWriteDCValueIndex(None, &scheme, Some(&SUB_VIDEO), Some(&VIDEO_IDLE), dc_mins * 60);
@@ -87,7 +91,12 @@ pub fn set_display_timeout_mins(ac_mins: u32, dc_mins: u32) -> Result<()> {
 }
 
 pub fn set_sleep_timeout_mins(ac_mins: u32, dc_mins: u32) -> Result<()> {
-    let scheme = active_scheme_guid().ok_or_else(|| anyhow!("无法读取当前激活电源计划"))?;
+    let scheme = active_scheme_guid().ok_or_else(|| {
+        anyhow!(
+            "{}",
+            rws_core::t_cur("无法读取当前激活电源计划", "無法讀取目前使用中的電源計畫", "Unable to read active power plan")
+        )
+    })?;
     unsafe {
         let _ = PowerWriteACValueIndex(None, &scheme, Some(&SUB_SLEEP), Some(&STANDBY_IDLE), ac_mins * 60);
         let _ = PowerWriteDCValueIndex(None, &scheme, Some(&SUB_SLEEP), Some(&STANDBY_IDLE), dc_mins * 60);
@@ -106,13 +115,20 @@ pub fn set_fast_startup(enabled: bool) -> Result<()> {
 }
 
 pub fn set_hibernate_enabled(enabled: bool) -> Result<()> {
-    let out = Command::new("powercfg")
+    let out = hidden_cmd("powercfg")
         .args(["/hibernate", if enabled { "on" } else { "off" }])
         .output()?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(anyhow!("设置休眠模式失败（需管理员权限）"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "设置休眠模式失败（需管理员权限）",
+                "設定休眠模式失敗（需要系統管理員權限）",
+                "Failed to update hibernate state (Administrator required)",
+            )
+        ))
     }
 }
 
@@ -151,12 +167,15 @@ pub fn query_activation_summary() -> ActivationSummary {
 }
 
 pub fn reboot_to_advanced_recovery() -> Result<()> {
-    let out = Command::new("shutdown")
+    let out = hidden_cmd("shutdown")
         .args(["/r", "/o", "/t", "5"])
         .output()?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(anyhow!("触发高级启动恢复失败"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur("触发高级启动恢复失败", "觸發進階啟動復原失敗", "Failed to trigger Advanced Startup recovery")
+        ))
     }
 }

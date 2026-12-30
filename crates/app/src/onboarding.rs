@@ -1,23 +1,28 @@
 use crate::app::SettingsApp;
 use crate::assets::APP_LOGO_PATH;
 use crate::theme_engine::accent_hsla;
-use crate::ui::{card, color_swatch, segmented_options, setting_row, switch_row};
+use crate::ui::{
+    SLIDER_W, card, color_swatch, primary_action_button, segmented_options, setting_row,
+    subtle_action_button, switch_row,
+};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rws_core::{AccentPreset, DarkShade, Density, MaterialStyle, ThemePreference, TintLevel};
+use rws_core::{
+    AccentPreset, DarkShade, Density, MaterialStyle, ThemePreference, TintLevel, tr, tr_owned,
+};
 use rws_shell_suite::smooth;
 use rws_win_api::integration;
 
 pub fn render_onboarding(
     app: &mut SettingsApp,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SettingsApp>,
 ) -> AnyElement {
+    let lang = app.lang();
     let step = app.onboarding_step;
     let total_steps = 4usize;
     let modal_r = px(app.config.modal_radius_px());
@@ -43,9 +48,13 @@ pub fn render_onboarding(
             .when(!active, |d| {
                 d.hover(|h| h.bg(cx.theme().sidebar_accent))
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.onboarding_step = idx;
-                cx.notify();
+            .capture_any_mouse_down(cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                if ev.button == MouseButton::Left {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.onboarding_step = idx;
+                    cx.notify();
+                }
             }))
             .child(
                 div()
@@ -85,7 +94,7 @@ pub fn render_onboarding(
 
     let body: Div = match step {
         0 => render_step_welcome(app, cx),
-        1 => render_step_appearance(app, cx),
+        1 => render_step_appearance(app, window, cx),
         2 => render_step_integration(app, cx),
         _ => render_step_finish(app, cx),
     };
@@ -95,6 +104,10 @@ pub fn render_onboarding(
         .absolute()
         .inset_0()
         .bg(gpui_kit::black().opacity(0.52))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
         .flex()
         .items_center()
         .justify_center()
@@ -130,25 +143,35 @@ pub fn render_onboarding(
                                                 .text_base()
                                                 .font_semibold()
                                                 .text_color(cx.theme().foreground)
-                                                .child("欢迎使用 RustWinSettings"),
+                                                .child(tr(
+                                                    lang,
+                                                    "欢迎使用 RustWinSettings",
+                                                    "歡迎使用 RustWinSettings",
+                                                    "Welcome to RustWinSettings",
+                                                )),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child("几秒钟定制你的极致流畅 Windows 11 控制中心"),
+                                                .child(tr(
+                                                    lang,
+                                                    "快速完成外观、系统接管与更新偏好配置",
+                                                    "快速完成外觀、系統接管與更新偏好設定",
+                                                    "Quickly set up appearance, system takeover, and update preferences",
+                                                )),
                                         ),
                                 ),
                         )
-                        .child(
-                            Button::new("ob-skip")
-                                .ghost()
-                                .xsmall()
-                                .label("跳过引导")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.finish_onboarding(cx);
-                                })),
-                        ),
+                        .child(subtle_action_button(
+                            "ob-skip",
+                            tr(lang, "跳过引导", "略過引導", "Skip"),
+                            None,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.finish_onboarding(cx);
+                            }),
+                        )),
                 )
                 .child(
                     h_flex()
@@ -157,19 +180,29 @@ pub fn render_onboarding(
                         .gap_2()
                         .border_b_1()
                         .border_color(cx.theme().border)
-                        .child(step_tab(0, "特性概览", cx))
-                        .child(step_tab(1, "外观与大 R 角", cx))
-                        .child(step_tab(2, "接管与联动", cx))
-                        .child(step_tab(3, "准备就绪", cx)),
+                        .child(step_tab(0, tr(lang, "功能概览", "功能概覽", "Overview"), cx))
+                        .child(step_tab(1, tr(lang, "软件外观", "軟體外觀", "Appearance"), cx))
+                        .child(step_tab(2, tr(lang, "接管与联动", "接管與聯動", "Integration"), cx))
+                        .child(step_tab(3, tr(lang, "完成配置", "完成設定", "Finish"), cx)),
                 )
                 .child(
-                    v_flex()
-                        .id("onboarding-body-scroll")
+                    div()
+                        .relative()
                         .flex_1()
-                        .px_6()
-                        .py_5()
-                        .overflow_y_scrollbar()
-                        .child(body),
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(
+                            v_flex()
+                                .id("onboarding-body-scroll")
+                                .size_full()
+                                .px_6()
+                                .py_5()
+                                .overflow_y_scroll()
+                                .track_scroll(&app.onboarding_scroll)
+                                .child(body),
+                        )
+                        .child(Scrollbar::vertical(&app.onboarding_scroll)),
                 )
                 .child(
                     h_flex()
@@ -183,43 +216,50 @@ pub fn render_onboarding(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("之后可随时在「个性化」与「关于与自动更新」调整"),
+                                .child(tr(
+                                    lang,
+                                    "所有选项均可随时在「软件设置」与「关于与更新」中修改",
+                                    "所有選項均可隨時在「軟體設定」與「關於與更新」中修改",
+                                    "All preferences can be changed anytime in App Settings & About",
+                                )),
                         )
                         .child(
                             h_flex()
                                 .gap_2()
                                 .when(step > 0, |row| {
-                                    row.child(
-                                        Button::new("ob-prev")
-                                            .secondary()
-                                            .small()
-                                            .icon(IconName::ChevronLeft)
-                                            .label("上一步")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.onboarding_step =
-                                                    this.onboarding_step.saturating_sub(1);
-                                                cx.notify();
-                                            })),
-                                    )
+                                    row.child(subtle_action_button(
+                                        "ob-prev",
+                                        tr(lang, "上一步", "上一步", "Back"),
+                                        Some(IconName::ChevronLeft),
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.onboarding_step =
+                                                this.onboarding_step.saturating_sub(1);
+                                            cx.notify();
+                                        }),
+                                    ))
                                 })
                                 .child(if step + 1 < total_steps {
-                                    Button::new("ob-next")
-                                        .primary()
-                                        .small()
-                                        .label("下一步")
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    primary_action_button(
+                                        "ob-next",
+                                        tr(lang, "下一步", "下一步", "Next"),
+                                        None,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
                                             this.onboarding_step += 1;
                                             cx.notify();
-                                        }))
+                                        }),
+                                    )
                                 } else {
-                                    Button::new("ob-done")
-                                        .primary()
-                                        .small()
-                                        .icon(IconName::Check)
-                                        .label("完成引导")
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    primary_action_button(
+                                        "ob-done",
+                                        tr(lang, "完成引导", "完成引導", "Finish"),
+                                        Some(IconName::Check),
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
                                             this.finish_onboarding(cx);
-                                        }))
+                                        }),
+                                    )
                                 }),
                         ),
                 ),
@@ -228,6 +268,7 @@ pub fn render_onboarding(
 }
 
 fn render_step_welcome(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
+    let lang = app.lang();
     let feature = |icon: IconName, title: &'static str, desc: &'static str, cx: &App| {
         h_flex()
             .p_3p5()
@@ -274,40 +315,80 @@ fn render_step_welcome(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div 
                 .text_lg()
                 .font_semibold()
                 .text_color(cx.theme().foreground)
-                .child("丝滑流畅、零跳转的纯 Rust Windows 11 原生设置"),
+                .child(tr(
+                    lang,
+                    "流畅轻量的 Windows 10 / 11 原生设置",
+                    "流暢輕量的 Windows 10 / 11 原生設定",
+                    "Fast, Lightweight Native Settings for Windows 10 / 11",
+                )),
         )
         .child(
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!(
-                    "当前设备：{} · {} · 已检测 Rust 桌面套件 {}/3 运行中",
-                    app.sys_info.computer_name,
-                    app.sys_info.os_build,
-                    app.active_suite_count()
+                .child(tr_owned(
+                    lang,
+                    format!(
+                        "当前设备：{} · {} · 已检测桌面套件 {}/3 运行中",
+                        app.sys_info.computer_name,
+                        app.sys_info.os_build,
+                        app.active_suite_count()
+                    ),
+                    format!(
+                        "目前裝置：{} · {} · 已偵測桌面套件 {}/3 執行中",
+                        app.sys_info.computer_name,
+                        app.sys_info.os_build,
+                        app.active_suite_count()
+                    ),
+                    format!(
+                        "Device: {} · {} · Desktop Suite {}/3 running",
+                        app.sys_info.computer_name,
+                        app.sys_info.os_build,
+                        app.active_suite_count()
+                    ),
                 )),
         )
         .child(feature(
             IconName::Zap,
-            "gpui-fast 硬件加速 + 异步无阻塞管线",
-            "无 Electron / WebView2 臃肿依赖，切换深浅色、强调色与拖动大 R 角丝滑零卡顿。",
+            tr(lang, "原生硬件加速与异步响应", "原生硬體加速與非同步反應", "Hardware-Accelerated & Instant"),
+            tr(
+                lang,
+                "采用原生图形渲染与后台异步加载，切换深浅色主题、强调色与界面圆角流畅无卡顿。",
+                "採用原生圖形渲染與背景非同步載入，切換深淺色主題、強調色與介面圓角流暢無卡頓。",
+                "GPU-rendered UI with async hydration for zero-lag themes, accents, and corner radius.",
+            ),
             cx,
         ))
         .child(feature(
             IconName::SlidersHorizontal,
-            "1:1 Windows 11 全量原生重构，彻底告别慢速跳转",
-            "分辨率/夜灯/应用音量合成器/蓝牙触控板/Wi-Fi 连接/字体画廊/GPU 分配/WUA 更新历史全部原生内置。",
+            tr(lang, "完整重构 Windows 10 / 11 核心设置", "完整重構 Windows 10 / 11 核心設定", "Full Native Windows 10 / 11 Settings"),
+            tr(
+                lang,
+                "分辨率、夜间模式、应用音量、蓝牙与触控板、无线网络、字体、图形分配与更新历史全部内置。",
+                "解析度、夜間光線、應用程式音量、藍牙與觸控板、無線網路、字型、圖形分配與更新記錄全部內建。",
+                "Resolution, Night Light, per-app volume, Bluetooth & touchpad, Wi-Fi, fonts, GPU & updates built in.",
+            ),
             cx,
         ))
         .child(feature(
             IconName::Blocks,
-            "原生融合 Argus / Arke / Smooth，未装可一键安装",
-            "支持接管 Win + I、一键从 GitHub 安装缺失套件、自动检查与热更新。",
+            tr(lang, "桌面套件统一管理与自动更新", "桌面套件統一管理與自動更新", "Desktop Suite & Auto Updates"),
+            tr(
+                lang,
+                "支持接管 Win + I 快捷键，一键安装与配置 Argus、Arke、Smooth，并支持在线检查更新。",
+                "支援接管 Win + I 快捷鍵，一鍵安裝與設定 Argus、Arke、Smooth，並支援線上檢查更新。",
+                "Take over Win + I, install & tune Argus, Arke, Smooth in one click, and check GitHub updates.",
+            ),
             cx,
         ))
 }
 
-fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
+fn render_step_appearance(
+    app: &SettingsApp,
+    window: &mut Window,
+    cx: &mut Context<SettingsApp>,
+) -> Div {
+    let lang = app.lang();
     let cfg = &app.config;
     let win_rgb = app.integration.windows_accent_rgb;
 
@@ -316,7 +397,27 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
         ThemePreference::Dark => "dark",
         ThemePreference::Light => "light",
     };
-    let mat_str = match cfg.material {
+    let mat_opts: Vec<(&'static str, &'static str)> = if app.win_caps.supports_mica_alt {
+        vec![
+            ("mica", "Mica"),
+            ("mica_alt", "Mica Alt"),
+            ("acrylic", "Acrylic"),
+            ("solid", tr(lang, "纯色", "純色", "Solid")),
+        ]
+    } else if app.win_caps.supports_mica {
+        vec![
+            ("mica", "Mica"),
+            ("acrylic", "Acrylic"),
+            ("solid", tr(lang, "纯色", "純色", "Solid")),
+        ]
+    } else {
+        vec![
+            ("acrylic", "Acrylic"),
+            ("solid", tr(lang, "纯色实底", "純色實底", "Solid")),
+        ]
+    };
+    let eff_mat = crate::theme_engine::effective_material(cfg.material, app.win_caps);
+    let mat_str = match eff_mat {
         MaterialStyle::Mica => "mica",
         MaterialStyle::MicaAlt => "mica_alt",
         MaterialStyle::Acrylic => "acrylic",
@@ -346,12 +447,12 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
     let ed = cx.entity().clone();
 
     let accents: &[(AccentPreset, &'static str, &'static str)] = &[
-        (AccentPreset::Windows, "ob-ac-win", "跟随系统"),
-        (AccentPreset::SkyBlue, "ob-ac-sky", "天空蓝"),
-        (AccentPreset::Emerald, "ob-ac-em", "翡翠绿"),
-        (AccentPreset::Violet, "ob-ac-vi", "紫罗兰"),
-        (AccentPreset::Amber, "ob-ac-am", "铁锈琥珀"),
-        (AccentPreset::Rose, "ob-ac-ro", "玫瑰粉"),
+        (AccentPreset::Windows, "ob-ac-win", tr(lang, "跟随系统", "跟隨系統", "Follow OS")),
+        (AccentPreset::SkyBlue, "ob-ac-sky", tr(lang, "天空蓝", "天空藍", "Sky Blue")),
+        (AccentPreset::Emerald, "ob-ac-em", tr(lang, "翡翠绿", "翡翠綠", "Emerald")),
+        (AccentPreset::Violet, "ob-ac-vi", tr(lang, "紫罗兰", "紫羅蘭", "Violet")),
+        (AccentPreset::Amber, "ob-ac-am", tr(lang, "琥珀橙", "琥珀橘", "Amber")),
+        (AccentPreset::Rose, "ob-ac-ro", tr(lang, "玫瑰粉", "玫瑰粉", "Rose")),
     ];
 
     v_flex()
@@ -359,12 +460,22 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
         .child(
             card(cx)
                 .child(setting_row(
-                    "颜色主题",
-                    "跟随系统或指定深色 / 浅色（差分增量刷新，丝滑无卡顿）",
+                    tr(lang, "主题模式", "佈景主題模式", "Theme Mode"),
+                    tr(
+                        lang,
+                        "跟随 Windows 系统或固定使用深色 / 浅色界面",
+                        "跟隨 Windows 系統或固定使用深色 / 淺色介面",
+                        "Follow Windows or lock Dark / Light mode",
+                    ),
                     segmented_options(
                         "ob-theme",
-                        &[("system", "跟随系统"), ("dark", "深色"), ("light", "浅色")],
+                        &[
+                            ("system", tr(lang, "跟随系统", "跟隨系統", "System")),
+                            ("dark", tr(lang, "深色", "深色", "Dark")),
+                            ("light", tr(lang, "浅色", "淺色", "Light")),
+                        ],
                         theme_str,
+                        window,
                         cx,
                         move |val, w, app_cx| {
                             et.update(app_cx, |this, cx| {
@@ -381,17 +492,27 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
                     cx,
                 ))
                 .child(setting_row(
-                    "窗口材质（Windows 11 DWM 原生）",
-                    "Mica 云母 / Mica Alt / Acrylic 毛玻璃 / 纯色实底",
+                    tr(lang, "窗口材质", "視窗材質", "Window Material"),
+                    if app.win_caps.supports_mica {
+                        tr(
+                            lang,
+                            "支持 Windows 11 云母（Mica）、亚克力与纯色实底",
+                            "支援 Windows 11 雲母（Mica）、壓克力與純色實底",
+                            "Native Windows 11 Mica, Mica Alt, Acrylic, or Solid",
+                        )
+                    } else {
+                        tr(
+                            lang,
+                            "当前系统为 Windows 10，支持亚克力与纯色实底（自动隐藏 Mica 选项）",
+                            "目前系統為 Windows 10，支援壓克力與純色實底（自動隱藏 Mica 選項）",
+                            "Windows 10 detected: Acrylic and Solid supported (Mica hidden)",
+                        )
+                    },
                     segmented_options(
                         "ob-mat",
-                        &[
-                            ("mica", "Mica"),
-                            ("mica_alt", "Mica Alt"),
-                            ("acrylic", "Acrylic"),
-                            ("solid", "纯色"),
-                        ],
+                        &mat_opts,
                         mat_str,
+                        window,
                         cx,
                         move |val, w, app_cx| {
                             em.update(app_cx, |this, cx| {
@@ -409,21 +530,42 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
                     cx,
                 ))
                 .child(setting_row(
-                    format!("大 R 角自定义：{:.0} px（默认 16 px）", cfg.corner_radius_px),
-                    "拖动滑块在 0–24 px 之间连续调节同心圆角",
-                    div().w(px(220.0)).child(Slider::new(&app.radius_slider)),
+                    tr_owned(
+                        lang,
+                        format!("界面圆角大小：{:.0} px", cfg.corner_radius_px),
+                        format!("介面圓角大小：{:.0} px", cfg.corner_radius_px),
+                        format!("Corner Radius: {:.0} px", cfg.corner_radius_px),
+                    ),
+                    tr(
+                        lang,
+                        "同步调整主页面、卡片与控件的圆角半径（默认 16 px，范围 0–24 px）",
+                        "同步調整主頁面、卡片與控制項的圓角半徑（預設 16 px，範圍 0–24 px）",
+                        "Adjusts main page, cards, and control corners (default 16 px, range 0–24 px)",
+                    ),
+                    div().w(px(SLIDER_W)).child(Slider::new(&app.radius_slider)),
                     false,
                     cx,
                 ))
                 .child(setting_row(
-                    "深色基调 & 表面着色 (Tint)",
-                    "参照 Arke，自定义暗色色温与界面强调色融合度",
+                    tr(lang, "深色色调与强调色融合", "深色色調與強調色融合", "Dark Shade & Surface Tint"),
+                    tr(
+                        lang,
+                        "自定义深色背景基调与界面主题色融合程度",
+                        "自訂深色背景基調與介面主題色融合程度",
+                        "Tune dark background shade and accent tint blending",
+                    ),
                     h_flex()
                         .gap_2()
                         .child(segmented_options(
                             "ob-shade",
-                            &[("slate", "午夜"), ("zinc", "炭灰"), ("obsidian", "黑曜"), ("oled", "OLED")],
+                            &[
+                                ("slate", tr(lang, "午夜", "午夜", "Slate")),
+                                ("zinc", tr(lang, "炭灰", "炭灰", "Zinc")),
+                                ("obsidian", tr(lang, "黑曜", "黑曜", "Obsidian")),
+                                ("oled", "OLED"),
+                            ],
                             shade_str,
+                            window,
                             cx,
                             move |val, w, app_cx| {
                                 es.update(app_cx, |this, cx| {
@@ -439,8 +581,13 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
                         ))
                         .child(segmented_options(
                             "ob-tint",
-                            &[("none", "无着色"), ("subtle", "微融"), ("vivid", "浓郁")],
+                            &[
+                                ("none", tr(lang, "中性", "中性", "Neutral")),
+                                ("subtle", tr(lang, "柔和", "柔和", "Subtle")),
+                                ("vivid", tr(lang, "浓郁", "濃郁", "Vivid")),
+                            ],
                             tint_str,
+                            window,
                             cx,
                             move |val, w, app_cx| {
                                 etint.update(app_cx, |this, cx| {
@@ -457,12 +604,17 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
                     cx,
                 ))
                 .child(setting_row(
-                    "界面密度",
-                    "平衡高信息密度与宽松留白",
+                    tr(lang, "布局密度", "版面密度", "Layout Density"),
+                    tr(lang, "调整列表行间距与留白比例", "調整清單行距與留白比例", "Adjust row spacing and breathing room"),
                     segmented_options(
                         "ob-den",
-                        &[("compact", "紧凑"), ("standard", "标准"), ("comfortable", "宽松")],
+                        &[
+                            ("compact", tr(lang, "紧凑", "緊湊", "Compact")),
+                            ("standard", tr(lang, "标准", "標準", "Standard")),
+                            ("comfortable", tr(lang, "宽松", "寬鬆", "Comfortable")),
+                        ],
                         den_str,
+                        window,
                         cx,
                         move |val, w, app_cx| {
                             ed.update(app_cx, |this, cx| {
@@ -487,7 +639,7 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
                         .text_xs()
                         .font_semibold()
                         .text_color(cx.theme().muted_foreground)
-                        .child("主题强调色"),
+                        .child(tr(lang, "主题强调色", "佈景主題強調色", "Accent Color")),
                 )
                 .child(
                     h_flex()
@@ -513,6 +665,7 @@ fn render_step_appearance(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> D
 }
 
 fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
+    let lang = app.lang();
     let smooth_bound = !app.smooth.config.tool_settings.trim().is_empty();
 
     v_flex()
@@ -521,8 +674,18 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
             card(cx)
                 .child(switch_row(
                     "ob-win-i",
-                    "接管 Win + I 快捷键（替换 Windows 自带设置）",
-                    "启动仅 230 KB 的 rws-hotkey 守护程序，按 Win + I 瞬间唤起 RustWinSettings",
+                    tr(
+                        lang,
+                        "接管 Win + I 快捷键（替换 Windows 自带设置）",
+                        "接管 Win + I 快捷鍵（取代 Windows 內建設定）",
+                        "Take over Win + I shortcut (replace stock Settings)",
+                    ),
+                    tr(
+                        lang,
+                        "启动仅 230 KB 的 rws-hotkey 守护程序，按 Win + I 瞬间唤起 RustWinSettings",
+                        "啟動僅 230 KB 的 rws-hotkey 守護程式，按 Win + I 瞬間喚起 RustWinSettings",
+                        "Run the lightweight 230 KB rws-hotkey daemon so Win + I opens RustWinSettings",
+                    ),
                     app.integration.hotkey_daemon_running,
                     false,
                     cx,
@@ -532,8 +695,8 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                 ))
                 .child(switch_row(
                     "ob-autostart",
-                    "开机自启 Win + I 热键守护",
-                    "开机后按 Win + I 即可直接唤起本软件",
+                    tr(lang, "开机自启 Win + I 热键守护", "開機自動啟動 Win + I 熱鍵守護", "Start Win + I daemon on logon"),
+                    tr(lang, "开机后按 Win + I 即可直接唤起本软件", "開機後按 Win + I 即可直接喚起本軟體", "Launch the hotkey daemon automatically when Windows starts"),
                     app.integration.hotkey_autostart,
                     false,
                     cx,
@@ -547,13 +710,17 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                                 let _ = integration::set_hotkey_autostart(val);
                             })
                             .detach();
-                        this.toast_ok("已更新热键守护开机自启", cx);
+                        let l = this.lang();
+                        this.toast_ok(
+                            tr(l, "已更新热键守护开机自启", "已更新熱鍵守護開機自啟", "Hotkey autostart updated"),
+                            cx,
+                        );
                     }),
                 ))
                 .child(switch_row(
                     "ob-ms-proto",
-                    "接管用户级 ms-settings: 协议（100% 可逆）",
-                    "点击外部设置链接时直接打开本软件对应原生分区",
+                    tr(lang, "接管用户级 ms-settings: 协议（100% 可逆）", "接管使用者級 ms-settings: 協定（100% 可逆）", "Take over user-level ms-settings: protocol (reversible)"),
+                    tr(lang, "点击外部设置链接时直接打开本软件对应原生分区", "點擊外部設定連結時直接開啟本軟體對應原生分區", "Route external ms-settings: links directly to the matching page"),
                     app.integration.ms_settings_intercepted,
                     false,
                     cx,
@@ -567,13 +734,17 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                                 let _ = integration::set_ms_settings_intercepted(val);
                             })
                             .detach();
-                        this.toast_ok("已更新 ms-settings: 协议接管", cx);
+                        let l = this.lang();
+                        this.toast_ok(
+                            tr(l, "已更新 ms-settings: 协议接管", "已更新 ms-settings: 協定接管", "ms-settings: protocol takeover updated"),
+                            cx,
+                        );
                     }),
                 ))
                 .child(switch_row(
                     "ob-smooth-bind",
-                    "自动接入 Smooth 任务栏默认设置 ([tools].settings)",
-                    "写入 Smooth config.toml，点击任务栏设置即启动本软件",
+                    tr(lang, "自动接入 Smooth 任务栏默认设置 ([tools].settings)", "自動接入 Smooth 工作列預設設定 ([tools].settings)", "Bind Smooth taskbar Settings button ([tools].settings)"),
+                    tr(lang, "写入 Smooth config.toml，点击任务栏设置即启动本软件", "寫入 Smooth config.toml，點擊工作列設定即啟動本軟體", "Write RustWinSettings to Smooth config.toml for one-click launch"),
                     smooth_bound,
                     false,
                     cx,
@@ -583,10 +754,14 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                         } else {
                             smooth::clear_smooth_settings_binding()
                         };
+                        let l = this.lang();
                         match res {
                             Ok(()) => {
                                 this.smooth = smooth::inspect_smooth();
-                                this.toast_ok("已更新 Smooth 设置联动", cx);
+                                this.toast_ok(
+                                    tr(l, "已更新 Smooth 设置联动", "已更新 Smooth 設定聯動", "Smooth taskbar binding updated"),
+                                    cx,
+                                );
                             }
                             Err(e) => this.toast_err(format!("{}", e), cx),
                         }
@@ -594,8 +769,8 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                 ))
                 .child(switch_row(
                     "ob-auto-update",
-                    "启动时自动检测 GitHub 新版本更新",
-                    "从 Loveyou117/RustWinSettings 免限流检测新版本并提示热更新",
+                    tr(lang, "启动时自动检测 GitHub 新版本更新", "啟動時自動偵測 GitHub 新版本更新", "Auto-check GitHub for updates on startup"),
+                    tr(lang, "从 Loveyou117/RustWinSettings 免限流检测新版本并提示热更新", "自 Loveyou117/RustWinSettings 免限流偵測新版本並提示熱更新", "Checks Loveyou117/RustWinSettings Releases for newer versions"),
                     app.config.auto_check_updates,
                     true,
                     cx,
@@ -609,6 +784,7 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
 }
 
 fn render_step_finish(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
+    let lang = app.lang();
     let summary_row = |label: &'static str, val: String, cx: &App| {
         h_flex()
             .justify_between()
@@ -626,6 +802,13 @@ fn render_step_finish(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                     .text_color(cx.theme().foreground)
                     .child(val),
             )
+    };
+
+    let mat_label = match crate::theme_engine::effective_material(app.config.material, app.win_caps) {
+        MaterialStyle::Mica => "Mica",
+        MaterialStyle::MicaAlt => "Mica Alt",
+        MaterialStyle::Acrylic => "Acrylic",
+        MaterialStyle::Solid => tr(lang, "纯色实底", "純色實底", "Solid"),
     };
 
     v_flex()
@@ -651,7 +834,7 @@ fn render_step_finish(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                 .text_lg()
                 .font_semibold()
                 .text_color(cx.theme().foreground)
-                .child("配置已完成！"),
+                .child(tr(lang, "配置已完成！", "設定已完成！", "All Set!")),
         )
         .child(
             v_flex()
@@ -661,23 +844,31 @@ fn render_step_finish(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                 .border_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().group_box)
-                .child(summary_row("窗口材质", format!("{:?}", app.config.material), cx))
-                .child(summary_row("圆角半径 (R 角)", format!("{:.0} px", app.config.corner_radius_px), cx))
                 .child(summary_row(
-                    "Win + I 接管",
+                    tr(lang, "窗口材质", "視窗材質", "Window Material"),
+                    mat_label.to_string(),
+                    cx,
+                ))
+                .child(summary_row(
+                    tr(lang, "界面圆角大小", "介面圓角大小", "Corner Radius"),
+                    format!("{:.0} px", app.config.corner_radius_px),
+                    cx,
+                ))
+                .child(summary_row(
+                    tr(lang, "Win + I 接管", "Win + I 接管", "Win + I Takeover"),
                     if app.integration.hotkey_daemon_running {
-                        "已启用（rws-hotkey 运行中）".into()
+                        tr(lang, "已启用（rws-hotkey 运行中）", "已啟用（rws-hotkey 執行中）", "Enabled (rws-hotkey running)").into()
                     } else {
-                        "未启用".into()
+                        tr(lang, "未启用", "未啟用", "Disabled").into()
                     },
                     cx,
                 ))
                 .child(summary_row(
-                    "自动检测更新",
+                    tr(lang, "自动检测更新", "自動偵測更新", "Auto Update Check"),
                     if app.config.auto_check_updates {
-                        "已开启 (Loveyou117/RustWinSettings)".into()
+                        tr(lang, "已开启 (Loveyou117/RustWinSettings)", "已開啟 (Loveyou117/RustWinSettings)", "Enabled (Loveyou117/RustWinSettings)").into()
                     } else {
-                        "仅手动检查".into()
+                        tr(lang, "仅手动检查", "僅手動檢查", "Manual only").into()
                     },
                     cx,
                 )),

@@ -104,6 +104,13 @@ pub fn remove_bluetooth_device(raw_address: u64) -> Result<()> {
     if err == 0 {
         Ok(())
     } else {
-        Err(anyhow!("移除蓝牙设备失败（错误码 {}）", err))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("移除蓝牙设备失败（错误码 {}）", err),
+                format!("移除藍牙裝置失敗（錯誤碼 {}）", err),
+                format!("Failed to remove Bluetooth device (code {})", err),
+            )
+        ))
     }
 }

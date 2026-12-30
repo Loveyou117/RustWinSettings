@@ -116,7 +116,12 @@ pub fn set_mouse_speed(speed: u32) -> Result<()> {
             Some(clamped as usize as *mut _),
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
-        .map_err(|e| anyhow!("设置鼠标指针速度失败: {}", e))
+        .map_err(|e| {
+            anyhow!(
+                "{}",
+                crate::reg::format_windows_err(rws_core::t_cur("设置鼠标指针速度", "設定滑鼠指標速度", "Set mouse speed"), &e)
+            )
+        })
     }
 }
 
@@ -129,7 +134,12 @@ pub fn set_wheel_scroll_lines(lines: u32) -> Result<()> {
             None,
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
-        .map_err(|e| anyhow!("设置滚轮行数失败: {}", e))
+        .map_err(|e| {
+            anyhow!(
+                "{}",
+                crate::reg::format_windows_err(rws_core::t_cur("设置滚轮行数", "設定滾輪行數", "Set wheel scroll lines"), &e)
+            )
+        })
     }
 }
 

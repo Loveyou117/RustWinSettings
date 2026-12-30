@@ -139,12 +139,27 @@ pub fn set_default_audio_endpoint(device_id: &str) -> Result<()> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let unk: windows::core::IUnknown =
-            CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
-                .map_err(|e| anyhow!("无法创建 IPolicyConfig COM 实例: {}", e))?;
+            CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL).map_err(|e| {
+                anyhow!(
+                    "{}",
+                    rws_core::t_cur_owned(
+                        format!("无法创建 IPolicyConfig COM 实例: {}", e),
+                        format!("無法建立 IPolicyConfig COM 執行個體: {}", e),
+                        format!("Failed to create IPolicyConfig COM instance: {}", e),
+                    )
+                )
+            })?;
         let mut raw_ptr: *mut c_void = std::ptr::null_mut();
         let hr = unk.query(&IID_POLICY_CONFIG, &mut raw_ptr);
         if hr.is_err() || raw_ptr.is_null() {
-            return Err(anyhow!("当前系统不支持 IPolicyConfig 接口: {:?}", hr));
+            return Err(anyhow!(
+                "{}",
+                rws_core::t_cur_owned(
+                    format!("当前系统不支持 IPolicyConfig 接口: {:?}", hr),
+                    format!("目前系統不支援 IPolicyConfig 介面: {:?}", hr),
+                    format!("IPolicyConfig interface not supported on this OS: {:?}", hr),
+                )
+            ));
         }
         let vtbl = *(raw_ptr as *const *const IPolicyConfigVtbl);
         for role in [eConsole, eMultimedia, eCommunications] {

@@ -10,6 +10,7 @@ chrono.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true
 zip.workspace = true
+rws-core = { path = "../core" }
 rws-win-api = { path = "../win-api" }
 rws-updater = { path = "../updater" }
 windows.workspace = true

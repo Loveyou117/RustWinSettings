@@ -381,3 +381,277 @@ pub fn broadcast_setting_change(area: &str) {
 pub fn require_ok<T>(r: Result<T>, ctx: &str) -> Result<T> {
     r.with_context(|| ctx.to_string())
 }
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Creates a `std::process::Command` configured to run silently with `CREATE_NO_WINDOW`
+/// so background system tools (`net`, `netsh`, `powershell`, `tzutil`, etc.) never flash a console window.
+pub fn hidden_cmd(program: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new(program);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn MultiByteToWideChar(
+        code_page: u32,
+        flags: u32,
+        multi_byte_str: *const u8,
+        cb_multi_byte: i32,
+        wide_char_str: *mut u16,
+        cch_wide_char: i32,
+    ) -> i32;
+}
+
+/// Decodes Windows subprocess stdout/stderr cleanly:
+/// Uses UTF-8 if valid; otherwise converts from the system ANSI/GBK code page (`CP_ACP = 0`) via Win32 `MultiByteToWideChar`.
+pub fn decode_cmd_output(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.trim_start_matches('\u{feff}').to_string();
+    }
+    unsafe {
+        // CP_ACP = 0 (matches GBK/CP936 on Simplified Chinese Windows, Big5 on Traditional Chinese, etc.)
+        let len = MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, std::ptr::null_mut(), 0);
+        if len > 0 {
+            let mut wide = vec![0u16; len as usize];
+            let written = MultiByteToWideChar(
+                0,
+                0,
+                bytes.as_ptr(),
+                bytes.len() as i32,
+                wide.as_mut_ptr(),
+                len,
+            );
+            if written > 0 {
+                return String::from_utf16_lossy(&wide[..written as usize])
+                    .trim_start_matches('\u{feff}')
+                    .to_string();
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes)
+        .trim_start_matches('\u{feff}')
+        .to_string()
+}
+
+#[link(name = "shlwapi")]
+unsafe extern "system" {
+    fn SHLoadIndirectString(
+        psz_source: *const u16,
+        psz_out_buf: *mut u16,
+        cch_out_buf: u32,
+        ppv_reserved: *mut core::ffi::c_void,
+    ) -> i32;
+}
+
+/// Resolves Windows MUI indirect resource strings (e.g. `@tzres.dll,-572` or `@%SystemRoot%\system32\input.dll,-5000`)
+/// into clean localized display text via Win32 `SHLoadIndirectString`.
+pub fn resolve_mui_string(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('@') {
+        return trimmed.to_string();
+    }
+    let src = to_wide(trimmed);
+    let mut out = vec![0u16; 512];
+    let hr = unsafe {
+        SHLoadIndirectString(
+            src.as_ptr(),
+            out.as_mut_ptr(),
+            out.len() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if hr == 0 {
+        let resolved = from_wide_slice(&out);
+        if !resolved.trim().is_empty() {
+            return resolved;
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Formats Win32 / HRESULT errors cleanly without scary localized phrases like "灾难性故障".
+pub fn format_win_error(action: &str, code: u32) -> String {
+    let reason = match code {
+        0x8007_0005 | 5 => rws_core::t_cur(
+            "权限不足，请以管理员身份运行或联系管理员处理",
+            "權限不足，請以系統管理員身分執行或聯絡管理員處理",
+            "Access denied. Please run as Administrator or contact your administrator",
+        ),
+        0x8007_0002 | 2 => rws_core::t_cur(
+            "未找到目标文件或组件，请检查路径或联系管理员",
+            "找不到目標檔案或元件，請檢查路徑或聯絡管理員",
+            "Target file or component not found. Check the path or contact your administrator",
+        ),
+        0x8007_0020 | 32 => rws_core::t_cur(
+            "目标资源正在被其他程序占用，请稍后重试",
+            "目標資源正被其他程式佔用，請稍後重試",
+            "The resource is in use by another process. Please try again later",
+        ),
+        0x8007_04C7 | 1223 => rws_core::t_cur("操作已取消", "操作已取消", "Operation canceled"),
+        _ => rws_core::t_cur(
+            "操作未能完成，请重试或联系管理员处理",
+            "操作未能完成，請重試或聯絡管理員處理",
+            "Operation could not be completed. Please retry or contact your administrator",
+        ),
+    };
+    rws_core::t_cur_owned(
+        format!("{}失败：{}（错误代码：0x{:08X}）", action, reason, code),
+        format!("{}失敗：{}（錯誤代碼：0x{:08X}）", action, reason, code),
+        format!("{} failed: {} (Error code: 0x{:08X})", action, reason, code),
+    )
+}
+
+pub fn format_windows_err(action: &str, err: &windows::core::Error) -> String {
+    format_win_error(action, err.code().0 as u32)
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut core::ffi::c_void,
+        dw_attribute: u32,
+        pv_attribute: *const core::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
+static LAST_DWM_CORNER_PREF: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Synchronizes Windows 11 DWM outer window corner preference (`DWMWA_WINDOW_CORNER_PREFERENCE`)
+/// for all top-level windows owned by the current process to match `corner_radius_px`:
+/// - `< 1.0` px  -> `DWMWCP_DONOTROUND` (1)
+/// - `1.0..=6.0` -> `DWMWCP_ROUNDSMALL` (3)
+/// - `> 6.0` px  -> `DWMWCP_ROUND` (2)
+pub fn apply_process_window_corners(corner_radius_px: f32, force: bool) {
+    if !crate::system::query_windows_capabilities().supports_dwm_corners {
+        return;
+    }
+    use std::sync::atomic::Ordering;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    use windows::core::BOOL;
+
+    let pref: u32 = if corner_radius_px < 1.0 {
+        1 // DWMWCP_DONOTROUND
+    } else if corner_radius_px <= 6.0 {
+        3 // DWMWCP_ROUNDSMALL
+    } else {
+        2 // DWMWCP_ROUND
+    };
+
+    if !force && LAST_DWM_CORNER_PREF.load(Ordering::Relaxed) == pref {
+        return;
+    }
+
+    struct Ctx {
+        pid: u32,
+        pref: u32,
+        applied: bool,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            let ctx = &mut *(lparam.0 as *mut Ctx);
+            let mut win_pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+            if win_pid == ctx.pid && IsWindowVisible(hwnd).as_bool() {
+                const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &ctx.pref as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                ctx.applied = true;
+            }
+            BOOL(1)
+        }
+    }
+
+    let mut ctx = Ctx {
+        pid: unsafe { GetCurrentProcessId() },
+        pref,
+        applied: false,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    if ctx.applied {
+        LAST_DWM_CORNER_PREF.store(pref, Ordering::Relaxed);
+    }
+}
+
+/// Finds the primary visible top-level window owned by the current process.
+pub fn find_current_process_main_hwnd() -> windows::Win32::Foundation::HWND {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    use windows::core::BOOL;
+
+    struct Ctx {
+        pid: u32,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            let ctx = &mut *(lparam.0 as *mut Ctx);
+            let mut win_pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+            if win_pid == ctx.pid && IsWindowVisible(hwnd).as_bool() {
+                ctx.found = hwnd;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+    }
+
+    let mut ctx = Ctx {
+        pid: unsafe { GetCurrentProcessId() },
+        found: HWND::default(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx as isize));
+        if !ctx.found.0.is_null() {
+            ctx.found
+        } else {
+            GetForegroundWindow()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_utf8_with_bom() {
+        let bytes = "\u{feff}2026-09 累积更新 Windows 11".as_bytes();
+        assert_eq!(decode_cmd_output(bytes), "2026-09 累积更新 Windows 11");
+    }
+
+    #[test]
+    fn decode_gbk_bytes_without_mojibake() {
+        // GBK/CP936 bytes for "累积更新" (C0 DB BB FD B8 FC D0 C2)
+        let gbk = [0xC0u8, 0xDB, 0xBB, 0xFD, 0xB8, 0xFC, 0xD0, 0xC2];
+        let decoded = decode_cmd_output(&gbk);
+        assert!(
+            !decoded.contains('\u{FFFD}'),
+            "should never contain replacement char: {}",
+            decoded
+        );
+        // On Simplified Chinese Windows (CP936), this decodes directly to "累积更新"
+        assert_eq!(decoded, "累积更新");
+    }
+}

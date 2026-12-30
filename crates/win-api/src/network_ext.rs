@@ -1,6 +1,6 @@
+use crate::reg::hidden_cmd;
 use anyhow::{Result, anyhow};
 use std::path::PathBuf;
-use std::process::Command;
 
 #[derive(Debug, Clone)]
 pub struct VpnEntry {
@@ -31,7 +31,7 @@ pub fn connect_wifi_network(ssid: &str, password: Option<&str>) -> Result<String
             );
             let tmp = std::env::temp_dir().join("rws_wifi_profile.xml");
             std::fs::write(&tmp, xml)?;
-            let add_out = Command::new("netsh")
+            let add_out = hidden_cmd("netsh")
                 .args([
                     "wlan",
                     "add",
@@ -41,38 +41,62 @@ pub fn connect_wifi_network(ssid: &str, password: Option<&str>) -> Result<String
                 .output()?;
             let _ = std::fs::remove_file(&tmp);
             if !add_out.status.success() {
-                return Err(anyhow!("写入 Wi-Fi 配置失败"));
+                return Err(anyhow!(
+                    "{}",
+                    rws_core::t_cur("写入 Wi-Fi 配置失败", "寫入 Wi-Fi 設定失敗", "Failed to save Wi-Fi profile")
+                ));
             }
         }
     }
 
-    let out = Command::new("netsh")
+    let out = hidden_cmd("netsh")
         .args(["wlan", "connect", &format!("name={}", ssid)])
         .output()?;
     if out.status.success() {
-        Ok(format!("正在连接 Wi-Fi「{}」", ssid))
+        Ok(rws_core::t_cur_owned(
+            format!("正在连接 Wi-Fi「{}」", ssid),
+            format!("正在連線 Wi-Fi「{}」", ssid),
+            format!("Connecting to Wi-Fi \"{}\"", ssid),
+        ))
     } else {
-        Err(anyhow!("连接 Wi-Fi 失败（若是新网络请填写密码后重试）"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "连接 Wi-Fi 失败（若是新网络请填写密码后重试）",
+                "連線 Wi-Fi 失敗（若為新網路請填寫密碼後重試）",
+                "Failed to connect to Wi-Fi (enter password if this is a new network)",
+            )
+        ))
     }
 }
 
 pub fn disconnect_wifi() -> Result<String> {
-    let out = Command::new("netsh").args(["wlan", "disconnect"]).output()?;
+    let out = hidden_cmd("netsh").args(["wlan", "disconnect"]).output()?;
     if out.status.success() {
-        Ok("已断开当前 Wi-Fi 连接".into())
+        Ok(rws_core::t_cur("已断开当前 Wi-Fi 连接", "已中斷目前 Wi-Fi 連線", "Disconnected from Wi-Fi").into())
     } else {
-        Err(anyhow!("断开 Wi-Fi 失败"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur("断开 Wi-Fi 失败", "中斷 Wi-Fi 失敗", "Failed to disconnect Wi-Fi")
+        ))
     }
 }
 
 pub fn forget_wifi_profile(ssid: &str) -> Result<String> {
-    let out = Command::new("netsh")
+    let out = hidden_cmd("netsh")
         .args(["wlan", "delete", "profile", &format!("name={}", ssid)])
         .output()?;
     if out.status.success() {
-        Ok(format!("已忘记 Wi-Fi 配置「{}」", ssid))
+        Ok(rws_core::t_cur_owned(
+            format!("已忘记 Wi-Fi 配置「{}」", ssid),
+            format!("已忘記 Wi-Fi 設定「{}」", ssid),
+            format!("Forgot Wi-Fi profile \"{}\"", ssid),
+        ))
     } else {
-        Err(anyhow!("删除 Wi-Fi 配置失败"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur("删除 Wi-Fi 配置失败", "刪除 Wi-Fi 設定失敗", "Failed to remove Wi-Fi profile")
+        ))
     }
 }
 
@@ -114,20 +138,38 @@ pub fn query_vpn_connections() -> Vec<VpnEntry> {
 }
 
 pub fn connect_vpn(name: &str) -> Result<String> {
-    let out = Command::new("rasdial").arg(name).output()?;
+    let out = hidden_cmd("rasdial").arg(name).output()?;
     if out.status.success() {
-        Ok(format!("VPN「{}」已连接", name))
+        Ok(rws_core::t_cur_owned(
+            format!("VPN「{}」已连接", name),
+            format!("VPN「{}」已連線", name),
+            format!("VPN \"{}\" connected", name),
+        ))
     } else {
-        Err(anyhow!("连接 VPN「{}」失败（请检查凭据或网络）", name))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("连接 VPN「{}」失败（请检查凭据或网络）", name),
+                format!("連線 VPN「{}」失敗（請檢查認證或網路）", name),
+                format!("Failed to connect VPN \"{}\" (check credentials or network)", name),
+            )
+        ))
     }
 }
 
 pub fn disconnect_vpn(name: &str) -> Result<String> {
-    let out = Command::new("rasdial").args([name, "/disconnect"]).output()?;
+    let out = hidden_cmd("rasdial").args([name, "/disconnect"]).output()?;
     if out.status.success() {
-        Ok(format!("VPN「{}」已断开", name))
+        Ok(rws_core::t_cur_owned(
+            format!("VPN「{}」已断开", name),
+            format!("VPN「{}」已中斷", name),
+            format!("VPN \"{}\" disconnected", name),
+        ))
     } else {
-        Err(anyhow!("断开 VPN 失败"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur("断开 VPN 失败", "中斷 VPN 失敗", "Failed to disconnect VPN")
+        ))
     }
 }
 

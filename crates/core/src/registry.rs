@@ -1,6 +1,7 @@
+use crate::i18n::{ResolvedLang, t_cur, tr};
 use serde::{Deserialize, Serialize};
 
-/// Exact Windows 11 Settings top-level navigation + Rust Suite + About App
+/// Exact Windows 11 Settings top-level navigation + Suite + Software Settings + About App
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NavPage {
     Home,
@@ -16,6 +17,7 @@ pub enum NavPage {
     PrivacyAndSecurity,
     WindowsUpdate,
     ShellSuite,
+    AppSettings,
     AboutApp,
 }
 
@@ -38,70 +40,164 @@ impl NavPage {
     }
 
     pub fn suite_and_app_pages() -> &'static [NavPage] {
-        &[NavPage::ShellSuite, NavPage::AboutApp]
+        &[NavPage::ShellSuite, NavPage::AppSettings, NavPage::AboutApp]
     }
 
     pub fn title(&self) -> &'static str {
+        self.title_loc(ResolvedLang::ZhCn)
+    }
+
+    pub fn title_loc(&self, lang: ResolvedLang) -> &'static str {
         match self {
-            NavPage::Home => "主页",
-            NavPage::System => "系统",
-            NavPage::BluetoothAndDevices => "蓝牙和其他设备",
-            NavPage::NetworkAndInternet => "网络和 Internet",
-            NavPage::Personalization => "个性化",
-            NavPage::Apps => "应用",
-            NavPage::Accounts => "账户",
-            NavPage::TimeAndLanguage => "时间和语言",
-            NavPage::Gaming => "游戏",
-            NavPage::Accessibility => "辅助功能",
-            NavPage::PrivacyAndSecurity => "隐私和安全性",
-            NavPage::WindowsUpdate => "Windows 更新",
-            NavPage::ShellSuite => "Rust 套件与接管",
-            NavPage::AboutApp => "关于与自动更新",
+            NavPage::Home => tr(lang, "主页", "首頁", "Home"),
+            NavPage::System => tr(lang, "系统", "系統", "System"),
+            NavPage::BluetoothAndDevices => tr(lang, "蓝牙和其他设备", "藍牙與裝置", "Bluetooth & devices"),
+            NavPage::NetworkAndInternet => tr(lang, "网络和 Internet", "網路和網際網路", "Network & internet"),
+            NavPage::Personalization => tr(lang, "个性化", "個人化", "Personalization"),
+            NavPage::Apps => tr(lang, "应用", "應用程式", "Apps"),
+            NavPage::Accounts => tr(lang, "账户", "帳戶", "Accounts"),
+            NavPage::TimeAndLanguage => tr(lang, "时间和语言", "時間與語言", "Time & language"),
+            NavPage::Gaming => tr(lang, "游戏", "遊戲", "Gaming"),
+            NavPage::Accessibility => tr(lang, "辅助功能", "協助工具", "Accessibility"),
+            NavPage::PrivacyAndSecurity => tr(lang, "隐私和安全性", "隱私權與安全性", "Privacy & security"),
+            NavPage::WindowsUpdate => tr(lang, "Windows 更新", "Windows Update", "Windows Update"),
+            NavPage::ShellSuite => tr(lang, "桌面套件", "桌面套件", "Desktop Suite"),
+            NavPage::AppSettings => tr(lang, "软件设置", "軟體設定", "App Settings"),
+            NavPage::AboutApp => tr(lang, "关于与更新", "關於與更新", "About & Updates"),
         }
     }
 
     pub fn subtitle(&self) -> &'static str {
+        self.subtitle_loc(ResolvedLang::ZhCn)
+    }
+
+    pub fn subtitle_loc(&self, lang: ResolvedLang) -> &'static str {
         match self {
-            NavPage::Home => "设备概览、Rust 套件状态与常用快捷开关",
-            NavPage::System => "显示、夜灯、亮度、声音合成器、电源睡眠、存储、多任务与关于",
-            NavPage::BluetoothAndDevices => "蓝牙扫描与管理、鼠标、精确式触控板、打印机与自动播放",
-            NavPage::NetworkAndInternet => "Wi-Fi 扫描与连接、以太网、VPN、代理与一键 DNS",
-            NavPage::Personalization => "壁纸与锁屏、字体画廊、主题颜色、大 R 角与本软件界面自定义",
-            NavPage::Apps => "Win32 与商店应用卸载、开机启动项、Windows 服务与默认应用",
-            NavPage::Accounts => "当前账户、本地用户管理、动态锁与锁屏安全",
-            NavPage::TimeAndLanguage => "日期时间、时区、NTP 同步、键盘输入法布局与键入设置",
-            NavPage::Gaming => "Game Bar、游戏模式、HAGS、VRR 与每应用 GPU 高性能首选项",
-            NavPage::Accessibility => "文本缩放、颜色滤镜、粘滞键/筛选键、动效与鼠标指针",
-            NavPage::PrivacyAndSecurity => "防火墙开关、Defender 快速扫描、全部硬件权限与开发者模式",
-            NavPage::WindowsUpdate => "WUA 原生检查更新、更新历史、暂停更新、使用时段与 P2P 传递优化",
-            NavPage::ShellSuite => "Argus / Arke / Smooth 一键下载安装与联动 · Win+I / ms-settings: 接管",
-            NavPage::AboutApp => "版本信息、GitHub 免限流热更新、更新日志与 MIT 开源项目",
+            NavPage::Home => tr(
+                lang,
+                "查看设备状态、常用快捷开关与桌面套件概览",
+                "檢視裝置狀態、常用快捷開關與桌面套件概覽",
+                "Device overview, quick toggles, and desktop suite status",
+            ),
+            NavPage::System => tr(
+                lang,
+                "显示、声音、电源与电池、存储、通知与设备信息",
+                "顯示器、音效、電源與電池、儲存空間、通知與裝置資訊",
+                "Display, sound, power & battery, storage, notifications, and device info",
+            ),
+            NavPage::BluetoothAndDevices => tr(
+                lang,
+                "蓝牙设备、鼠标、精确式触控板、打印机与自动播放",
+                "藍牙裝置、滑鼠、精確式觸控板、印表機與自動播放",
+                "Bluetooth devices, mouse, precision touchpad, printers, and AutoPlay",
+            ),
+            NavPage::NetworkAndInternet => tr(
+                lang,
+                "Wi-Fi、以太网、VPN、系统代理与 DNS 设置",
+                "Wi-Fi、乙太網路、VPN、系統代理與 DNS 設定",
+                "Wi-Fi, Ethernet, VPN, system proxy, and DNS servers",
+            ),
+            NavPage::Personalization => tr(
+                lang,
+                "背景、颜色、主题、锁屏界面、任务栏、开始菜单与字体",
+                "背景、色彩、佈景主題、鎖定畫面、工作列、開始功能表與字型",
+                "Background, colors, themes, lock screen, taskbar, Start, and fonts",
+            ),
+            NavPage::Apps => tr(
+                lang,
+                "启动项、桌面应用、商店应用、系统服务与默认应用",
+                "啟動項目、桌面應用程式、市集應用程式、系統服務與預設應用程式",
+                "Startup apps, installed apps, Store apps, services, and defaults",
+            ),
+            NavPage::Accounts => tr(
+                lang,
+                "Microsoft 账户、本机用户管理、登录选项与动态锁",
+                "Microsoft 帳戶、本機使用者管理、登入選項與動態鎖定",
+                "Microsoft account, local user management, sign-in options, and dynamic lock",
+            ),
+            NavPage::TimeAndLanguage => tr(
+                lang,
+                "日期与时间、全部系统时区、语言与键盘布局、语音识别",
+                "日期與時間、完整系統時區、語言與鍵盤配置、語音辨識",
+                "Date & time, all system time zones, language & keyboard layouts, and speech",
+            ),
+            NavPage::Gaming => tr(
+                lang,
+                "游戏模式、录屏帧率、硬件加速与图形性能首选项",
+                "遊戲模式、錄影幀率、硬體加速與圖形效能喜好設定",
+                "Game Mode, capture settings, HAGS, VRR, and per-app GPU preferences",
+            ),
+            NavPage::Accessibility => tr(
+                lang,
+                "文本缩放、颜色滤镜、光标大小、动效与键盘辅助",
+                "文字縮放、色彩濾鏡、游標大小、視覺效果與鍵盤輔助",
+                "Text scaling, color filters, cursor size, visual effects, and keyboard",
+            ),
+            NavPage::PrivacyAndSecurity => tr(
+                lang,
+                "Windows 安全中心与防护控制、防火墙、应用权限与开发者选项",
+                "Windows 安全性與防護控制、防火牆、應用程式權限與開發人員選項",
+                "Windows Security & Defender controls, firewall, app permissions, and developer options",
+            ),
+            NavPage::WindowsUpdate => tr(
+                lang,
+                "检查更新、暂停或禁用更新、更新历史记录与使用时段",
+                "檢查更新、暫停或停用更新、更新記錄與使用時段",
+                "Check updates, pause or disable updates, update history, and active hours",
+            ),
+            NavPage::ShellSuite => tr(
+                lang,
+                "一键安装、检测并配置 Argus、Arke 与 Smooth 桌面套件",
+                "一鍵安裝、偵測並設定 Argus、Arke 與 Smooth 桌面套件",
+                "Install, monitor, and configure Argus, Arke, and Smooth",
+            ),
+            NavPage::AppSettings => tr(
+                lang,
+                "配置软件外观与圆角、界面语言、提示停留时长、开机自启与系统入口接管",
+                "設定軟體外觀與圓角、介面語言、提示停留時間、開機自動啟動與系統入口接管",
+                "Customize app appearance, language, notification duration, startup, and system takeover",
+            ),
+            NavPage::AboutApp => tr(
+                lang,
+                "版本信息、在线更新、更新日志与开源许可",
+                "版本資訊、線上更新、更新記錄與開源授權",
+                "Version details, online updates, changelog, and open-source license",
+            ),
         }
     }
 }
 
-pub fn route_ms_settings_uri(uri: &str) -> NavPage {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsRoute {
+    pub page: NavPage,
+    pub sub_tab: Option<&'static str>,
+}
+
+pub fn route_ms_settings_full(uri: &str) -> SettingsRoute {
     let u = uri.trim().to_lowercase();
     let rest = u.strip_prefix("ms-settings:").unwrap_or(&u);
     if rest.is_empty() || rest == "home" {
-        NavPage::Home
-    } else if rest.starts_with("display")
-        || rest.starts_with("nightlight")
-        || rest.starts_with("sound")
-        || rest.starts_with("apps-volume")
-        || rest.starts_with("notifications")
+        SettingsRoute { page: NavPage::Home, sub_tab: None }
+    } else if rest.starts_with("display") || rest.starts_with("nightlight") {
+        SettingsRoute { page: NavPage::System, sub_tab: Some("display") }
+    } else if rest.starts_with("sound") || rest.starts_with("apps-volume") {
+        SettingsRoute { page: NavPage::System, sub_tab: Some("sound") }
+    } else if rest.starts_with("powersleep") || rest.starts_with("batterysaver") {
+        SettingsRoute { page: NavPage::System, sub_tab: Some("power") }
+    } else if rest.starts_with("storagesense") {
+        SettingsRoute { page: NavPage::System, sub_tab: Some("storage") }
+    } else if rest.starts_with("notifications")
         || rest.starts_with("quiethours")
-        || rest.starts_with("powersleep")
-        || rest.starts_with("batterysaver")
-        || rest.starts_with("storagesense")
         || rest.starts_with("multitasking")
         || rest.starts_with("clipboard")
         || rest.starts_with("remotedesktop")
-        || rest.starts_with("about")
+    {
+        SettingsRoute { page: NavPage::System, sub_tab: Some("extras") }
+    } else if rest.starts_with("about")
         || rest.starts_with("recovery")
         || rest.starts_with("activation")
     {
-        NavPage::System
+        SettingsRoute { page: NavPage::System, sub_tab: Some("about") }
     } else if rest.starts_with("bluetooth")
         || rest.starts_with("connecteddevices")
         || rest.starts_with("printers")
@@ -110,24 +206,30 @@ pub fn route_ms_settings_uri(uri: &str) -> NavPage {
         || rest.starts_with("autoplay")
         || rest.starts_with("usb")
     {
-        NavPage::BluetoothAndDevices
+        SettingsRoute { page: NavPage::BluetoothAndDevices, sub_tab: None }
     } else if rest.starts_with("network") || rest.starts_with("datausage") {
-        NavPage::NetworkAndInternet
-    } else if rest.starts_with("personalization")
-        || rest.starts_with("colors")
-        || rest.starts_with("themes")
-        || rest.starts_with("lockscreen")
-        || rest.starts_with("taskbar")
-        || rest.starts_with("fonts")
-    {
-        NavPage::Personalization
+        SettingsRoute { page: NavPage::NetworkAndInternet, sub_tab: None }
+    } else if rest.starts_with("colors") || rest.starts_with("personalization-colors") {
+        SettingsRoute { page: NavPage::Personalization, sub_tab: Some("colors") }
+    } else if rest.starts_with("themes") {
+        SettingsRoute { page: NavPage::Personalization, sub_tab: Some("themes") }
+    } else if rest.starts_with("lockscreen") {
+        SettingsRoute { page: NavPage::Personalization, sub_tab: Some("lockscreen") }
+    } else if rest.starts_with("taskbar") || rest.starts_with("personalization-start") {
+        SettingsRoute { page: NavPage::Personalization, sub_tab: Some("taskbar") }
+    } else if rest.starts_with("fonts") {
+        SettingsRoute { page: NavPage::Personalization, sub_tab: Some("fonts") }
+    } else if rest.starts_with("personalization") {
+        SettingsRoute { page: NavPage::Personalization, sub_tab: Some("background") }
+    } else if rest.starts_with("startupapps") {
+        SettingsRoute { page: NavPage::Apps, sub_tab: Some("startup") }
+    } else if rest.starts_with("defaultapps") {
+        SettingsRoute { page: NavPage::Apps, sub_tab: Some("defaults") }
     } else if rest.starts_with("appsfeatures")
-        || rest.starts_with("defaultapps")
-        || rest.starts_with("startupapps")
         || rest.starts_with("optionalfeatures")
         || rest.starts_with("maps")
     {
-        NavPage::Apps
+        SettingsRoute { page: NavPage::Apps, sub_tab: Some("installed") }
     } else if rest.starts_with("yourinfo")
         || rest.starts_with("emailandaccounts")
         || rest.starts_with("signinoptions")
@@ -135,28 +237,34 @@ pub fn route_ms_settings_uri(uri: &str) -> NavPage {
         || rest.starts_with("workplace")
         || rest.starts_with("sync")
     {
-        NavPage::Accounts
+        SettingsRoute { page: NavPage::Accounts, sub_tab: None }
     } else if rest.starts_with("dateandtime")
         || rest.starts_with("regionlanguage")
         || rest.starts_with("typing")
         || rest.starts_with("speech")
     {
-        NavPage::TimeAndLanguage
+        SettingsRoute { page: NavPage::TimeAndLanguage, sub_tab: None }
     } else if rest.starts_with("gaming") {
-        NavPage::Gaming
+        SettingsRoute { page: NavPage::Gaming, sub_tab: None }
     } else if rest.starts_with("easeofaccess") {
-        NavPage::Accessibility
+        SettingsRoute { page: NavPage::Accessibility, sub_tab: None }
     } else if rest.starts_with("privacy")
         || rest.starts_with("windowsdefender")
         || rest.starts_with("developers")
         || rest.starts_with("findmydevice")
     {
-        NavPage::PrivacyAndSecurity
+        SettingsRoute { page: NavPage::PrivacyAndSecurity, sub_tab: None }
     } else if rest.starts_with("windowsupdate") || rest.starts_with("delivery-optimization") {
-        NavPage::WindowsUpdate
+        SettingsRoute { page: NavPage::WindowsUpdate, sub_tab: None }
+    } else if rest.starts_with("rws-appsettings") || rest.starts_with("app-settings") {
+        SettingsRoute { page: NavPage::AppSettings, sub_tab: Some("appearance") }
     } else {
-        NavPage::Home
+        SettingsRoute { page: NavPage::Home, sub_tab: None }
     }
+}
+
+pub fn route_ms_settings_uri(uri: &str) -> NavPage {
+    route_ms_settings_full(uri).page
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,248 +302,281 @@ pub struct SearchResult {
 }
 
 pub fn catalog() -> Vec<SettingItem> {
+    let quick = t_cur("快捷开关", "快捷開關", "Quick Action");
+    let about_cat = t_cur("关于与更新", "關於與更新", "About & Updates");
+    let suite_cat = t_cur("桌面套件", "桌面套件", "Desktop Suite");
     vec![
         SettingItem {
             id: "act.dark",
-            title: "切换深色 / 浅色模式",
-            description: "立即切换 Windows 系统与应用的亮暗主题",
-            category: "快捷开关",
-            keywords: &["dark", "light", "theme", "深色", "浅色", "主题", "暗黑"],
+            title: t_cur("切换深色 / 浅色模式", "切換深色 / 淺色模式", "Toggle Dark / Light Mode"),
+            description: t_cur("立即切换 Windows 系统与应用的亮暗主题", "立即切換 Windows 系統與應用程式的明暗佈景主題", "Switch Windows and app color mode immediately"),
+            category: quick,
+            keywords: &["dark", "light", "theme", "深色", "浅色", "主题", "暗黑", "深淺"],
             action: QuickActionKind::ToggleDarkMode,
         },
         SettingItem {
             id: "act.proxy",
-            title: "切换系统代理开关",
-            description: "通过 WinINet 立即开启或关闭系统代理",
-            category: "快捷开关",
+            title: t_cur("切换系统代理开关", "切換系統 Proxy 開關", "Toggle System Proxy"),
+            description: t_cur("立即开启或关闭 Windows 系统网络代理", "立即開啟或關閉 Windows 系統網路 Proxy", "Enable or disable the Windows HTTP proxy immediately"),
+            category: quick,
             keywords: &["proxy", "代理", "网络", "http"],
             action: QuickActionKind::ToggleProxy,
         },
         SettingItem {
             id: "act.mute",
-            title: "切换系统静音",
-            description: "通过 Core Audio 立即静音或取消静音",
-            category: "快捷开关",
-            keywords: &["mute", "sound", "audio", "volume", "静音", "声音", "音量"],
+            title: t_cur("切换系统静音", "切換系統靜音", "Toggle System Mute"),
+            description: t_cur("立即静音或恢复系统主输出音量", "立即靜音或恢復系統主輸出音量", "Mute or unmute the master output volume"),
+            category: quick,
+            keywords: &["mute", "sound", "audio", "volume", "静音", "声音", "音量", "靜音"],
             action: QuickActionKind::ToggleMute,
         },
         SettingItem {
             id: "act.nightlight",
-            title: "切换夜间护眼滤蓝光",
-            description: "原生调节显示色温 Gamma 护眼模式",
-            category: "快捷开关",
-            keywords: &["night", "light", "blue", "gamma", "夜间", "护眼", "蓝光"],
+            title: t_cur("切换夜间模式", "切換夜間光線", "Toggle Night Light"),
+            description: t_cur("开启或关闭夜间模式色温过滤", "開啟或關閉夜間光線色溫過濾", "Turn blue-light color temperature filter on or off"),
+            category: quick,
+            keywords: &["night", "light", "blue", "gamma", "夜间", "护眼", "蓝光", "夜間"],
             action: QuickActionKind::ToggleNightLight,
         },
         SettingItem {
             id: "act.classic_menu",
-            title: "切换 Win11 经典完整右键菜单",
-            description: "恢复完整右键菜单，不再二次折叠",
-            category: "快捷开关",
-            keywords: &["context", "menu", "right", "右键", "经典", "菜单"],
+            title: t_cur("切换经典完整右键菜单", "切換經典完整右鍵選單", "Toggle Classic Context Menu"),
+            description: t_cur("恢复完整桌面右键菜单，无需二次展开", "還原完整桌面右鍵選單，無需二次展開", "Restore the full desktop right-click menu on Windows 11"),
+            category: quick,
+            keywords: &["context", "menu", "right", "右键", "经典", "菜单", "右鍵"],
             action: QuickActionKind::ToggleClassicContextMenu,
         },
         SettingItem {
             id: "act.game",
-            title: "切换 Windows 游戏模式",
-            description: "开启或关闭游戏优化调度",
-            category: "快捷开关",
-            keywords: &["game", "gaming", "fps", "游戏"],
+            title: t_cur("切换 Windows 游戏模式", "切換 Windows 遊戲模式", "Toggle Windows Game Mode"),
+            description: t_cur("开启或关闭游戏优化调度", "開啟或關閉遊戲最佳化排程", "Optimize Windows scheduling for gaming"),
+            category: quick,
+            keywords: &["game", "gaming", "fps", "游戏", "遊戲"],
             action: QuickActionKind::ToggleGameMode,
         },
         SettingItem {
             id: "act.update",
-            title: "检查 RustWinSettings 新版本更新",
-            description: "从 GitHub Loveyou117/RustWinSettings 检测并热更新",
-            category: "关于本软件",
-            keywords: &["update", "upgrade", "version", "github", "更新", "升级", "版本"],
+            title: t_cur("检查新版本更新", "檢查新版本更新", "Check for App Updates"),
+            description: t_cur("检测并获取软件最新版本更新", "偵測並取得軟體最新版本更新", "Check GitHub Releases for a newer version"),
+            category: about_cat,
+            keywords: &["update", "upgrade", "version", "github", "更新", "升级", "版本", "热更新"],
             action: QuickActionKind::CheckUpdates,
         },
         SettingItem {
             id: "act.whatsnew",
-            title: "查看当前版本更新内容 (What's New)",
-            description: "展示本版本新增功能与性能优化清单",
-            category: "关于本软件",
+            title: t_cur("查看当前版本更新日志", "檢視目前版本更新記錄", "View Release Notes"),
+            description: t_cur("展示当前版本的新增功能与优化改进", "顯示目前版本的新增功能與最佳化改進", "Show new features and improvements in this version"),
+            category: about_cat,
             keywords: &["changelog", "whatsnew", "release", "更新日志", "更新内容"],
             action: QuickActionKind::OpenWhatsNew,
         },
         SettingItem {
             id: "act.onboarding",
-            title: "重新运行初始设置引导向导",
-            description: "重新配置大 R 角、Mica 材质与 Win+I 接管选项",
-            category: "关于本软件",
-            keywords: &["onboarding", "wizard", "guide", "引导", "向导"],
+            title: t_cur("重新运行初始设置向导", "重新執行初始設定精靈", "Re-run Setup Wizard"),
+            description: t_cur("重新配置软件外观、窗口材质与快捷键接管", "重新設定軟體外觀、視窗材質與快捷鍵接管", "Reconfigure app appearance, material, and shortcut takeover"),
+            category: about_cat,
+            keywords: &["onboarding", "wizard", "guide", "引导", "向导", "精靈"],
             action: QuickActionKind::OpenOnboarding,
         },
         SettingItem {
             id: "nav.home",
-            title: "主页",
-            description: "设备概览、Rust 套件状态与常用快捷开关",
-            category: "导航",
-            keywords: &["home", "主页", "首页", "概览"],
+            title: t_cur("主页", "首頁", "Home"),
+            description: t_cur("设备概览、桌面套件状态与常用快捷开关", "裝置概覽、桌面套件狀態與常用快捷開關", "Device overview, desktop suite status, and quick toggles"),
+            category: t_cur("导航", "導覽", "Navigation"),
+            keywords: &["home", "主页", "首页", "概览", "首頁"],
             action: QuickActionKind::Navigate(NavPage::Home),
         },
         SettingItem {
             id: "nav.system",
-            title: "系统（显示 · 分辨率 · 音量合成器 · 电源睡眠 · 存储 · 恢复）",
-            description: "全原生控制分辨率/刷新率/夜灯、应用音量与切设备、电源超时、磁盘与恢复",
-            category: "系统",
+            title: t_cur("系统（显示 · 声音 · 电源 · 存储 · 恢复）", "系統（顯示器 · 音效 · 電源 · 儲存空間 · 復原）", "System (Display · Sound · Power · Storage · Recovery)"),
+            description: t_cur("管理显示器分辨率、刷新率、夜间模式、音量合成器、电源与存储", "管理顯示器解析度、更新率、夜間光線、音量混音器、電源與儲存空間", "Manage resolution, refresh rate, Night Light, volume mixer, power, and storage"),
+            category: t_cur("系统", "系統", "System"),
             keywords: &[
                 "system", "display", "resolution", "refresh", "brightness", "nightlight", "sound",
                 "mixer", "audio", "power", "sleep", "storage", "clipboard", "rdp", "about",
-                "recovery", "显示", "分辨率", "刷新率", "亮度", "声音", "音量合成器", "电源",
-                "睡眠", "存储", "剪贴板", "远程桌面", "恢复", "激活",
+                "recovery", "dpi", "scale", "hdr", "orientation", "portrait", "mic", "microphone",
+                "sonic", "lid", "battery", "focus", "dnd", "nearby", "miracast", "rename", "env",
+                "environment", "reset", "显示", "分辨率", "缩放", "旋转", "多屏", "刷新率", "亮度",
+                "声音", "麦克风", "空间音效", "音量合成器", "电源", "合盖", "节电模式", "睡眠",
+                "存储", "分类", "专注助手", "免打扰", "就近共享", "投影", "重命名", "环境变量",
+                "剪贴板", "远程桌面", "恢复", "重置此电脑", "激活",
             ],
             action: QuickActionKind::Navigate(NavPage::System),
         },
         SettingItem {
             id: "nav.bluetooth",
-            title: "蓝牙和其他设备（蓝牙扫描 · 鼠标 · 精确触控板 · 打印机）",
-            description: "蓝牙设备扫描与移除、鼠标速度/滚轮、触控板手势、打印机与自动播放",
-            category: "设备",
+            title: t_cur("蓝牙和其他设备（蓝牙 · 鼠标 · 触控板 · 打印机）", "藍牙與裝置（藍牙 · 滑鼠 · 觸控板 · 印表機）", "Bluetooth & devices (Bluetooth · Mouse · Touchpad · Printers)"),
+            description: t_cur("蓝牙设备扫描与管理、鼠标指针、精确触控板与打印机", "藍牙裝置掃描與管理、滑鼠指標、精確式觸控板與印表機", "Bluetooth discovery, mouse pointer, precision touchpad, and printers"),
+            category: t_cur("设备", "裝置", "Devices"),
             keywords: &[
-                "bluetooth", "mouse", "touchpad", "printer", "autoplay", "蓝牙", "鼠标",
-                "触控板", "打印机", "自动播放", "设备",
+                "bluetooth", "mouse", "touchpad", "printer", "autoplay", "usb", "camera", "scanner",
+                "pen", "ink", "pair", "蓝牙", "配对", "开关", "鼠标", "触控板", "打印机",
+                "自动播放", "摄像头", "扫描仪", "手写笔", "设备",
             ],
             action: QuickActionKind::Navigate(NavPage::BluetoothAndDevices),
         },
         SettingItem {
             id: "nav.network",
-            title: "网络和 Internet（Wi-Fi 连接 · 以太网 · 代理 · DNS · VPN）",
-            description: "扫描并连接 Wi-Fi、管理 VPN、系统代理与网卡一键 DNS",
-            category: "网络",
+            title: t_cur("网络和 Internet（WLAN · 以太网 · 代理 · DNS · VPN）", "網路和網際網路（Wi-Fi · 乙太網路 · Proxy · DNS · VPN）", "Network & internet (Wi-Fi · Ethernet · Proxy · DNS · VPN)"),
+            description: t_cur("扫描并连接无线网络、管理 VPN、系统代理与 DNS 服务器", "掃描並連線無線網路、管理 VPN、系統 Proxy 與 DNS 伺服器", "Scan and connect to Wi-Fi, manage VPNs, proxy, and DNS servers"),
+            category: t_cur("网络", "網路", "Network"),
             keywords: &[
-                "network", "wifi", "wlan", "ethernet", "proxy", "dns", "vpn", "网络", "无线",
-                "代理", "网卡",
+                "network", "wifi", "wlan", "ethernet", "proxy", "dns", "vpn", "airplane", "hotspot",
+                "static", "ipv4", "dhcp", "metered", "data", "usage", "reset", "网络", "无线",
+                "飞行模式", "移动热点", "静态ip", "按流量计费", "数据使用量", "网络重置", "代理", "网卡",
             ],
             action: QuickActionKind::Navigate(NavPage::NetworkAndInternet),
         },
         SettingItem {
             id: "nav.personalization",
-            title: "个性化（壁纸 · 锁屏 · 字体画廊 · 大 R 角 · Mica / 强调色）",
-            description: "浏览更换壁纸/锁屏、字体预览画廊、0–24px 大 R 角与界面深度定制",
-            category: "个性化",
+            title: t_cur("个性化（背景 · 颜色 · 主题 · 锁屏 · 任务栏 · 字体）", "個人化（背景 · 色彩 · 佈景主題 · 鎖定畫面 · 工作列 · 字型）", "Personalization (Background · Colors · Themes · Lock screen · Taskbar · Fonts)"),
+            description: t_cur("设置桌面壁纸与纯色背景、Windows 颜色与强调色、锁屏界面、任务栏与字体", "設定桌面桌布與純色背景、Windows 色彩與強調色、鎖定畫面、工作列與字型", "Configure wallpaper & solid colors, Windows colors, lock screen, taskbar, and fonts"),
+            category: t_cur("个性化", "個人化", "Personalization"),
             keywords: &[
-                "personalization", "wallpaper", "lockscreen", "fonts", "color", "theme", "mica",
-                "acrylic", "radius", "tint", "个性化", "壁纸", "锁屏", "字体", "圆角", "r角",
-                "云母", "亚克力", "强调色", "去广告",
+                "personalization", "wallpaper", "lockscreen", "fonts", "color", "theme", "taskbar",
+                "slideshow", "spotlight", "screensaver", "autohide", "seconds", "desktop", "icons",
+                "lighting", "rgb", "个性化", "壁纸", "幻灯片", "聚焦", "屏保", "锁屏", "字体",
+                "安装字体", "主题", "任务栏", "自动隐藏", "秒数", "桌面图标", "动态光效", "强调色", "右键菜单",
             ],
             action: QuickActionKind::Navigate(NavPage::Personalization),
         },
         SettingItem {
+            id: "nav.app_settings",
+            title: t_cur("软件设置（外观与圆角 · 语言 · 提示时长 · 开机自启 · 接管）", "軟體設定（外觀與圓角 · 語言 · 提示時間 · 開機自啟 · 接管）", "App Settings (Appearance · Radius · Language · Toast · Startup · Takeover)"),
+            description: t_cur("自定义本软件主题、窗口材质、0–24px 主页面圆角、界面语言、提示时长与系统接管", "自訂本軟體佈景主題、視窗材質、0–24px 圓角、介面語言、提示時間與系統接管", "Customize theme, backdrop material, 0–24 px radius, language, toast duration, and takeover"),
+            category: t_cur("软件设置", "軟體設定", "App Settings"),
+            keywords: &[
+                "app", "settings", "appearance", "mica", "acrylic", "radius", "language", "toast",
+                "autostart", "win+i", "软件设置", "软件外观", "圆角", "r角", "云母", "亚克力",
+                "语言", "提示时间", "开机自启", "接管",
+            ],
+            action: QuickActionKind::Navigate(NavPage::AppSettings),
+        },
+        SettingItem {
             id: "nav.apps",
-            title: "应用（Win32 & 商店应用 · 开机启动 · Windows 服务 · 默认应用）",
-            description: "全量应用搜索卸载、开机自启开关、Windows 服务与可选功能",
-            category: "应用",
+            title: t_cur("应用（启动项 · 已安装应用 · 商店应用 · 系统服务）", "應用程式（啟動項目 · 已安裝應用 · 市集應用 · 系統服務）", "Apps (Startup · Installed Apps · Store Apps · Services)"),
+            description: t_cur("管理已安装软件卸载、开机自启项、系统服务与默认应用", "管理已安裝軟體解除安裝、開機啟動項目、系統服務與預設應用程式", "Uninstall installed apps, manage startup items, services, and defaults"),
+            category: t_cur("应用", "應用程式", "Apps"),
             keywords: &[
                 "apps", "uwp", "msix", "uninstall", "startup", "services", "default", "optional",
-                "应用", "商店", "卸载", "启动", "服务", "默认应用", "可选功能",
+                "dism", "alias", "aliases", "sort", "size", "应用", "商店", "卸载", "启动", "服务",
+                "默认应用", "可选功能", "执行别名", "排序",
             ],
             action: QuickActionKind::Navigate(NavPage::Apps),
         },
         SettingItem {
             id: "nav.accounts",
-            title: "账户（本地用户管理 · 管理员权限 · 动态锁 · 锁屏）",
-            description: "查看与创建本地账户、动态锁开关、一键锁屏与注销",
-            category: "账户",
-            keywords: &["accounts", "user", "lock", "login", "账户", "用户", "锁屏", "登录"],
+            title: t_cur("账户（本地用户 · 登录选项 · 动态锁）", "帳戶（本機使用者 · 登入選項 · 動態鎖定）", "Accounts (Local Users · Sign-in Options · Dynamic Lock)"),
+            description: t_cur("查看与创建本地账户、登录 Microsoft 账户、动态锁、锁屏与注销", "檢視與建立本機帳戶、登入 Microsoft 帳戶、動態鎖定、鎖定畫面與登出", "Manage local users, sign in with Microsoft account, dynamic lock, and sign out"),
+            category: t_cur("账户", "帳戶", "Accounts"),
+            keywords: &[
+                "accounts", "user", "lock", "login", "microsoft", "password", "avatar", "picture",
+                "hello", "pin", "netplwiz", "work", "school", "账户", "用户", "改密", "密码",
+                "头像", "锁屏", "登录", "工作账户",
+            ],
             action: QuickActionKind::Navigate(NavPage::Accounts),
         },
         SettingItem {
             id: "nav.time",
-            title: "时间和语言（时区 · NTP 同步 · 12/24h · 键盘输入法 · 语音）",
-            description: "切换时区、同步网络时间、管理输入法布局与键入联想",
-            category: "时间和语言",
+            title: t_cur("时间和语言（时区 · 时间同步 · 键盘输入法 · 语音）", "時間與語言（時區 · 時間同步 · 鍵盤輸入法 · 語音）", "Time & language (Time Zone · NTP Sync · Keyboards · Speech)"),
+            description: t_cur("切换系统时区、同步网络时间、管理输入法布局与键入选项", "切換系統時區、同步網路時間、管理輸入法配置與輸入選項", "Change time zones, sync NTP time, manage keyboard layouts and typing"),
+            category: t_cur("时间和语言", "時間與語言", "Time & Language"),
             keywords: &[
-                "time", "date", "timezone", "ntp", "language", "keyboard", "ime", "speech",
-                "时间", "时区", "语言", "键盘", "输入法", "语音",
+                "time", "date", "timezone", "dst", "ntp", "country", "region", "format", "language",
+                "keyboard", "ime", "speech", "时间", "时区", "夏令时", "国家", "地区", "区域格式",
+                "语言", "键盘", "输入法", "语音",
             ],
             action: QuickActionKind::Navigate(NavPage::TimeAndLanguage),
         },
         SettingItem {
             id: "nav.gaming",
-            title: "游戏（游戏模式 · Game Bar · HAGS · VRR · 每应用 GPU 偏好）",
-            description: "为任意程序分配独显/核显性能偏好，配置录屏与游戏调度",
-            category: "游戏",
+            title: t_cur("游戏（游戏模式 · Game Bar · 显卡性能偏好）", "遊戲（遊戲模式 · Game Bar · 顯示卡效能偏好）", "Gaming (Game Mode · Game Bar · GPU Preferences)"),
+            description: t_cur("配置游戏调度、录屏与各应用程序图形性能偏好", "設定遊戲排程、錄影與各應用程式圖形效能喜好設定", "Configure Game Mode, capture settings, HAGS, VRR, and per-app GPU preferences"),
+            category: t_cur("游戏", "遊戲", "Gaming"),
             keywords: &[
-                "gaming", "gpu", "hags", "vrr", "gamebar", "dvr", "游戏", "显卡", "独显",
-                "硬件加速", "录屏",
+                "gaming", "gpu", "hags", "vrr", "gamebar", "dvr", "autohdr", "hdr", "windowed",
+                "captures", "bitrate", "xbox", "teredo", "游戏", "显卡", "独显", "硬件加速",
+                "自动hdr", "窗口化", "录屏", "码率", "网络",
             ],
             action: QuickActionKind::Navigate(NavPage::Gaming),
         },
         SettingItem {
             id: "nav.accessibility",
-            title: "辅助功能（文本缩放 · 颜色滤镜 · 粘滞键/筛选键 · 动效）",
-            description: "原生开关灰度/色盲颜色滤镜、粘滞键、高对比度与窗口动画",
-            category: "辅助功能",
+            title: t_cur("辅助功能（文本缩放 · 颜色滤镜 · 键盘辅助 · 视觉效果）", "協助工具（文字縮放 · 色彩濾鏡 · 鍵盤輔助 · 視覺效果）", "Accessibility (Text Size · Color Filters · Keyboard · Effects)"),
+            description: t_cur("调整文本大小、鼠标指针尺寸、颜色滤镜、单声道音频、粘滞键与动画", "調整文字大小、滑鼠指標大小、色彩濾鏡、單聲道音訊、相黏鍵與動畫", "Adjust text size, cursor size, color filters, mono audio, sticky keys, and animations"),
+            category: t_cur("辅助功能", "協助工具", "Accessibility"),
             keywords: &[
-                "accessibility", "filter", "sticky", "contrast", "scale", "animation", "辅助",
-                "滤镜", "色盲", "粘滞键", "高对比度", "字体缩放", "动画",
+                "accessibility", "filter", "sticky", "contrast", "scale", "animation", "mono", "cursor",
+                "magnifier", "narrator", "captions", "voice", "flash", "辅助", "滤镜", "色盲",
+                "粘滞键", "高对比度", "字体缩放", "动画", "单声道", "指针", "放大镜", "讲述人",
+                "实时字幕", "语音访问", "闪烁",
             ],
             action: QuickActionKind::Navigate(NavPage::Accessibility),
         },
         SettingItem {
             id: "nav.privacy",
-            title: "隐私和安全性（防火墙开关 · Defender 扫描 · 全硬件权限 · 开发者）",
-            description: "三域防火墙一键开关、触发 Defender 快速扫描与完整应用权限管控",
-            category: "隐私和安全",
+            title: t_cur("隐私和安全性（防火墙 · 安全扫描 · 应用权限 · 开发者）", "隱私權與安全性（防火牆 · 安全掃描 · 應用權限 · 開發人員）", "Privacy & security (Firewall · Defender · Permissions · Developer)"),
+            description: t_cur("管理 Defender 防护、防火墙配置、应用权限与开发者模式", "管理 Defender 防護、防火牆設定、應用程式權限與開發人員模式", "Manage Windows Defender, firewall profiles, app permissions, and Developer Mode"),
+            category: t_cur("隐私和安全", "隱私與安全", "Privacy & Security"),
             keywords: &[
-                "privacy", "security", "defender", "firewall", "developer", "camera", "microphone",
-                "location", "隐私", "安全", "防火墙", "扫描", "开发者", "相机", "麦克风", "定位",
+                "privacy", "security", "defender", "exclusion", "hvci", "core", "isolation", "uac",
+                "bitlocker", "recovery", "find", "firewall", "developer", "camera", "microphone",
+                "location", "隐私", "安全", "排除项", "白名单", "内核隔离", "内存完整性",
+                "加密", "恢复密钥", "查找我的设备", "防火墙", "扫描", "开发者", "相机", "麦克风", "定位",
             ],
             action: QuickActionKind::Navigate(NavPage::PrivacyAndSecurity),
         },
         SettingItem {
             id: "nav.update",
-            title: "Windows 更新（WUA 原生检查 · 更新历史 · 暂停更新 · 使用时段）",
-            description: "原生检索更新与历史补丁列表、暂停 7/14/35 天、关闭 P2P 传递优化",
-            category: "Windows 更新",
+            title: t_cur("Windows 更新（检查更新 · 更新历史 · 暂停更新 · 使用时段）", "Windows Update（檢查更新 · 更新記錄 · 暫停更新 · 使用時段）", "Windows Update (Check Updates · History · Pause · Active Hours)"),
+            description: t_cur("检查系统更新、浏览更新历史记录、暂停或禁用更新与设置使用时段", "檢查系統更新、瀏覽更新記錄、暫停或停用更新與設定使用時段", "Check updates, inspect update history, pause/disable updates, and set active hours"),
+            category: t_cur("Windows 更新", "Windows Update", "Windows Update"),
             keywords: &[
-                "update", "wua", "history", "pause", "delivery", "p2p", "active", "更新",
-                "历史", "暂停更新", "使用时段", "传递优化",
+                "update", "wua", "history", "pause", "delivery", "p2p", "active", "kb", "hotfix",
+                "uninstall", "metered", "bandwidth", "insider", "更新", "历史", "补丁", "卸载补丁",
+                "限速", "按流量计费", "预览体验", "暂停更新", "使用时段", "传递优化",
             ],
             action: QuickActionKind::Navigate(NavPage::WindowsUpdate),
         },
         SettingItem {
             id: "nav.suite",
-            title: "Rust 套件与接管（Argus / Arke / Smooth 一键安装与配置 · Win+I）",
-            description: "已安装可精细调参，未安装支持一键下载部署，并管理 Win+I 接管",
-            category: "Rust 套件",
+            title: t_cur("桌面套件（Argus · Arke · Smooth 一键安装与配置）", "桌面套件（Argus · Arke · Smooth 一鍵安裝與設定）", "Desktop Suite (Argus · Arke · Smooth Install & Config)"),
+            description: t_cur("检测、一键下载安装并调优 Argus、Arke 与 Smooth 桌面组件", "偵測、一鍵下載安裝並調校 Argus、Arke 與 Smooth 桌面元件", "Detect, install, and tune Argus, Arke, and Smooth desktop utilities"),
+            category: suite_cat,
             keywords: &[
-                "rust", "suite", "argus", "arke", "smooth", "install", "win+i", "套件", "安装",
-                "接管", "备份",
+                "rust", "suite", "argus", "arke", "smooth", "install", "套件", "安装", "备份",
             ],
             action: QuickActionKind::Navigate(NavPage::ShellSuite),
         },
         SettingItem {
             id: "nav.about",
-            title: "关于 RustWinSettings 与自动热更新",
-            description: "查看版本号、MIT 开源信息、GitHub 检查更新与更新日志",
-            category: "关于本软件",
+            title: t_cur("关于与更新", "關於與更新", "About & Updates"),
+            description: t_cur("查看软件版本信息、检查在线更新与浏览版本更新日志", "檢視軟體版本資訊、檢查線上更新與瀏覽版本更新記錄", "Inspect version info, check online updates, and view changelog"),
+            category: about_cat,
             keywords: &["about", "version", "mit", "github", "update", "关于", "版本", "热更新"],
             action: QuickActionKind::Navigate(NavPage::AboutApp),
         },
         SettingItem {
             id: "suite.smooth_restart",
-            title: "重启 Smooth 任务栏",
-            description: "重新加载 config.toml 并重启 Smooth",
-            category: "Rust 套件",
+            title: t_cur("重启 Smooth 任务栏", "重新啟動 Smooth 工作列", "Restart Smooth Taskbar"),
+            description: t_cur("重新加载配置并启动 Smooth 任务栏", "重新載入設定並啟動 Smooth 工作列", "Reload configuration and restart Smooth taskbar"),
+            category: suite_cat,
             keywords: &["smooth", "restart", "重启", "重载"],
             action: QuickActionKind::RestartSmooth,
         },
         SettingItem {
             id: "suite.argus",
-            title: "启动 Argus 任务管理器",
-            description: "立即打开 Argus 窗口",
-            category: "Rust 套件",
+            title: t_cur("启动 Argus 任务管理器", "啟動 Argus 工作管理員", "Launch Argus Task Manager"),
+            description: t_cur("立即打开 Argus 任务管理器", "立即開啟 Argus 工作管理員", "Open Argus Task Manager immediately"),
+            category: suite_cat,
             keywords: &["argus", "taskmgr", "任务管理器"],
             action: QuickActionKind::LaunchArgus,
         },
         SettingItem {
             id: "suite.arke",
-            title: "启动 Arke 资源管理器",
-            description: "立即打开 Arke 窗口",
-            category: "Rust 套件",
+            title: t_cur("启动 Arke 资源管理器", "啟動 Arke 檔案總管", "Launch Arke File Explorer"),
+            description: t_cur("立即打开 Arke 文件资源管理器", "立即開啟 Arke 檔案總管", "Open Arke File Explorer immediately"),
+            category: suite_cat,
             keywords: &["arke", "explorer", "资源管理器"],
             action: QuickActionKind::LaunchArke,
         },
@@ -500,6 +641,18 @@ mod tests {
         assert_eq!(route_ms_settings_uri("ms-settings:apps-volume"), NavPage::System);
         assert_eq!(route_ms_settings_uri("ms-settings:windowsupdate"), NavPage::WindowsUpdate);
         assert_eq!(route_ms_settings_uri("ms-settings:bluetooth"), NavPage::BluetoothAndDevices);
+
+        let r_disp = route_ms_settings_full("ms-settings:display");
+        assert_eq!(r_disp.page, NavPage::System);
+        assert_eq!(r_disp.sub_tab, Some("display"));
+
+        let r_pers = route_ms_settings_full("ms-settings:personalization");
+        assert_eq!(r_pers.page, NavPage::Personalization);
+        assert_eq!(r_pers.sub_tab, Some("background"));
+
+        let r_colors = route_ms_settings_full("ms-settings:colors");
+        assert_eq!(r_colors.page, NavPage::Personalization);
+        assert_eq!(r_colors.sub_tab, Some("colors"));
     }
 
     #[test]

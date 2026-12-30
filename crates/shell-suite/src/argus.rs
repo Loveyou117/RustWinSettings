@@ -129,8 +129,13 @@ pub fn set_argus_kernel_sensors(enabled: bool) -> Result<()> {
     if let Some(obj) = val.as_object_mut() {
         obj.insert("kernelSensors".into(), Value::Bool(enabled));
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&val)?)
-        .with_context(|| format!("写入 {} 失败", path.display()))?;
+    std::fs::write(&path, serde_json::to_string_pretty(&val)?).with_context(|| {
+        rws_core::t_cur_owned(
+            format!("写入 {} 失败", path.display()),
+            format!("寫入 {} 失敗", path.display()),
+            format!("Failed to write {}", path.display()),
+        )
+    })?;
     Ok(())
 }
 
@@ -146,8 +151,13 @@ pub fn set_argus_pref_string(key: &str, new_val: &str) -> Result<()> {
     if let Some(obj) = val.get_mut("values").and_then(|v| v.as_object_mut()) {
         obj.insert(key.into(), Value::String(new_val.into()));
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&val)?)
-        .with_context(|| format!("写入 {} 失败", path.display()))?;
+    std::fs::write(&path, serde_json::to_string_pretty(&val)?).with_context(|| {
+        rws_core::t_cur_owned(
+            format!("写入 {} 失败", path.display()),
+            format!("寫入 {} 失敗", path.display()),
+            format!("Failed to write {}", path.display()),
+        )
+    })?;
     Ok(())
 }
 
@@ -163,8 +173,13 @@ pub fn set_argus_pref_bool(key: &str, new_val: bool) -> Result<()> {
     if let Some(obj) = val.get_mut("values").and_then(|v| v.as_object_mut()) {
         obj.insert(key.into(), Value::Bool(new_val));
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&val)?)
-        .with_context(|| format!("写入 {} 失败", path.display()))?;
+    std::fs::write(&path, serde_json::to_string_pretty(&val)?).with_context(|| {
+        rws_core::t_cur_owned(
+            format!("写入 {} 失败", path.display()),
+            format!("寫入 {} 失敗", path.display()),
+            format!("Failed to write {}", path.display()),
+        )
+    })?;
     Ok(())
 }
 

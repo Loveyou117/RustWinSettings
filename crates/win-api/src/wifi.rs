@@ -1,5 +1,5 @@
+use crate::reg::{decode_cmd_output, hidden_cmd};
 use anyhow::{Result, anyhow};
-use std::process::Command;
 use windows::Win32::NetworkManagement::WiFi::{
     WLAN_AVAILABLE_NETWORK_CONNECTED, WLAN_AVAILABLE_NETWORK_LIST, WLAN_INTERFACE_INFO_LIST,
     WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory, WlanGetAvailableNetworkList,
@@ -46,7 +46,7 @@ pub fn query_wifi_networks() -> Vec<WifiNetworkInfo> {
                     );
                     for net in nets {
                         let len = (net.dot11Ssid.uSSIDLength as usize).min(32);
-                        let ssid = String::from_utf8_lossy(&net.dot11Ssid.ucSSID[..len])
+                        let ssid = decode_cmd_output(&net.dot11Ssid.ucSSID[..len])
                             .trim()
                             .to_string();
                         if ssid.is_empty() || !seen.insert(ssid.clone()) {
@@ -76,10 +76,13 @@ pub fn query_wifi_networks() -> Vec<WifiNetworkInfo> {
 }
 
 pub fn flush_dns_cache() -> Result<String> {
-    let out = Command::new("ipconfig").arg("/flushdns").output()?;
+    let out = hidden_cmd("ipconfig").arg("/flushdns").output()?;
     if out.status.success() {
-        Ok("已成功刷新系统 DNS 解析缓存".into())
+        Ok(rws_core::t_cur("已成功刷新系统 DNS 解析缓存", "已成功清除系統 DNS 解析快取", "Flushed DNS resolver cache").into())
     } else {
-        Err(anyhow!("刷新 DNS 缓存失败"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur("刷新 DNS 缓存失败", "清除 DNS 快取失敗", "Failed to flush DNS cache")
+        ))
     }
 }

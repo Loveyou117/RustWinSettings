@@ -22,12 +22,72 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::core::{GUID, PCWSTR};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowsCapabilities {
+    pub build_number: u32,
+    pub is_win11: bool,
+    pub is_win10: bool,
+    pub supports_mica: bool,
+    pub supports_mica_alt: bool,
+    pub supports_dwm_corners: bool,
+    pub supports_modern_ctx_menu: bool,
+    pub supports_taskbar_align: bool,
+    pub supports_widgets: bool,
+    pub supports_taskbar_edge: bool,
+    pub supports_small_taskbar: bool,
+    pub supports_tablet_mode: bool,
+    pub supports_taskbar_seconds: bool,
+    pub supports_dynamic_lighting: bool,
+    pub supports_desktop_spotlight: bool,
+    pub supports_win11_gaming: bool,
+    pub supports_win11_a11y: bool,
+    pub supports_start_fullscreen: bool,
+    pub supports_xbox_network: bool,
+}
+
+impl WindowsCapabilities {
+    pub fn from_build(build_number: u32) -> Self {
+        let is_win11 = build_number >= 22000;
+        let is_win10 = !is_win11;
+        Self {
+            build_number,
+            is_win11,
+            is_win10,
+            supports_mica: build_number >= 22000,
+            supports_mica_alt: build_number >= 22621,
+            supports_dwm_corners: build_number >= 22000,
+            supports_modern_ctx_menu: is_win11,
+            supports_taskbar_align: is_win11,
+            supports_widgets: is_win11,
+            supports_taskbar_edge: is_win10,
+            supports_small_taskbar: is_win10,
+            supports_tablet_mode: is_win10,
+            supports_taskbar_seconds: build_number >= 22621,
+            supports_dynamic_lighting: build_number >= 22631,
+            supports_desktop_spotlight: is_win11,
+            supports_win11_gaming: is_win11,
+            supports_win11_a11y: build_number >= 22621,
+            supports_start_fullscreen: is_win10,
+            supports_xbox_network: is_win10,
+        }
+    }
+}
+
+pub fn query_windows_capabilities() -> WindowsCapabilities {
+    let cv_key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let build: u32 = read_string(Hive::Hklm, cv_key, "CurrentBuildNumber")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(22621);
+    WindowsCapabilities::from_build(build)
+}
+
 #[derive(Debug, Clone)]
 pub struct SystemInfo {
     pub computer_name: String,
     pub user_name: String,
     pub os_name: String,
     pub os_build: String,
+    pub build_number: u32,
     pub cpu_name: String,
     pub total_ram_gb: f64,
     pub used_ram_gb: f64,
@@ -134,6 +194,7 @@ pub fn query_system_info() -> SystemInfo {
         user_name,
         os_name,
         os_build,
+        build_number: build_num,
         cpu_name,
         total_ram_gb,
         used_ram_gb,
@@ -365,7 +426,14 @@ pub fn set_active_power_plan(guid: GUID) -> Result<()> {
     if err.is_ok() {
         Ok(())
     } else {
-        Err(anyhow!("切换电源计划失败: {:?}", err))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("切换电源计划失败: {:?}", err),
+                format!("切換電源計畫失敗: {:?}", err),
+                format!("Failed to switch power plan: {:?}", err),
+            )
+        ))
     }
 }
 
@@ -443,4 +511,33 @@ pub fn clean_user_temp() -> (usize, u64) {
         }
     }
     (removed, freed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_10_and_11_capability_matrix() {
+        let w10 = WindowsCapabilities::from_build(19045);
+        assert!(w10.is_win10);
+        assert!(!w10.is_win11);
+        assert!(!w10.supports_mica);
+        assert!(!w10.supports_dwm_corners);
+        assert!(!w10.supports_modern_ctx_menu);
+        assert!(!w10.supports_taskbar_align);
+        assert!(w10.supports_taskbar_edge);
+        assert!(w10.supports_small_taskbar);
+        assert!(w10.supports_tablet_mode);
+
+        let w11 = WindowsCapabilities::from_build(22631);
+        assert!(w11.is_win11);
+        assert!(!w11.is_win10);
+        assert!(w11.supports_mica);
+        assert!(w11.supports_mica_alt);
+        assert!(w11.supports_dwm_corners);
+        assert!(w11.supports_modern_ctx_menu);
+        assert!(w11.supports_taskbar_align);
+        assert!(!w11.supports_taskbar_edge);
+    }
 }

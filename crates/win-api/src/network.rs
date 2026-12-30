@@ -1,7 +1,6 @@
-use crate::reg::{Hive, read_dword, read_string, write_dword, write_string};
+use crate::reg::{Hive, decode_cmd_output, hidden_cmd, read_dword, read_string, write_dword, write_string};
 use anyhow::{Result, anyhow};
 use std::net::Ipv4Addr;
-use std::process::Command;
 use windows::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_PREFIX, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
@@ -34,10 +33,10 @@ pub enum DnsPreset {
 impl DnsPreset {
     pub fn label(self) -> &'static str {
         match self {
-            DnsPreset::Dhcp => "自动获取 (DHCP)",
+            DnsPreset::Dhcp => rws_core::t_cur("自动获取 (DHCP)", "自動取得 (DHCP)", "Automatic (DHCP)"),
             DnsPreset::Cloudflare => "Cloudflare (1.1.1.1)",
             DnsPreset::Google => "Google (8.8.8.8)",
-            DnsPreset::AliDns => "阿里 DNS (223.5.5.5)",
+            DnsPreset::AliDns => rws_core::t_cur("阿里 DNS (223.5.5.5)", "阿里 DNS (223.5.5.5)", "AliDNS (223.5.5.5)"),
         }
     }
 }
@@ -81,7 +80,7 @@ pub fn set_system_proxy(enabled: bool, server: Option<&str>) -> Result<()> {
 
 pub fn apply_dns_preset(adapter_name: &str, preset: DnsPreset) -> Result<()> {
     let out = match preset {
-        DnsPreset::Dhcp => Command::new("netsh")
+        DnsPreset::Dhcp => hidden_cmd("netsh")
             .args([
                 "interface",
                 "ip",
@@ -98,7 +97,7 @@ pub fn apply_dns_preset(adapter_name: &str, preset: DnsPreset) -> Result<()> {
                 DnsPreset::AliDns => ("223.5.5.5", "223.6.6.6"),
                 DnsPreset::Dhcp => unreachable!(),
             };
-            let r1 = Command::new("netsh")
+            let r1 = hidden_cmd("netsh")
                 .args([
                     "interface",
                     "ip",
@@ -110,12 +109,17 @@ pub fn apply_dns_preset(adapter_name: &str, preset: DnsPreset) -> Result<()> {
                 ])
                 .output()?;
             if !r1.status.success() {
+                let d = decode_cmd_output(&r1.stderr);
                 return Err(anyhow!(
-                    "设置主 DNS 失败（可能需要管理员权限）: {}",
-                    String::from_utf8_lossy(&r1.stderr)
+                    "{}",
+                    rws_core::t_cur_owned(
+                        format!("设置主 DNS 失败（需要管理员权限）：{}", d.trim()),
+                        format!("設定主 DNS 失敗（需要系統管理員權限）：{}", d.trim()),
+                        format!("Failed to set primary DNS (Administrator required): {}", d.trim()),
+                    )
                 ));
             }
-            Command::new("netsh")
+            hidden_cmd("netsh")
                 .args([
                     "interface",
                     "ip",
@@ -131,9 +135,14 @@ pub fn apply_dns_preset(adapter_name: &str, preset: DnsPreset) -> Result<()> {
     if out.status.success() {
         Ok(())
     } else {
+        let d = decode_cmd_output(&out.stderr);
         Err(anyhow!(
-            "修改 DNS 失败: {}",
-            String::from_utf8_lossy(&out.stderr)
+            "{}",
+            rws_core::t_cur_owned(
+                format!("修改 DNS 失败：{}", d.trim()),
+                format!("修改 DNS 失敗：{}", d.trim()),
+                format!("Failed to change DNS: {}", d.trim()),
+            )
         ))
     }
 }

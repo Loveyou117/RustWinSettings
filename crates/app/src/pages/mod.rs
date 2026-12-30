@@ -1,6 +1,7 @@
 pub mod about_app;
 pub mod accessibility;
 pub mod accounts;
+pub mod app_settings;
 pub mod apps;
 pub mod devices;
 pub mod gaming;

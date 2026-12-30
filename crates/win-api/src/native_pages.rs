@@ -1,9 +1,8 @@
 use crate::reg::{
-    Hive, broadcast_setting_change, delete_value, enum_string_values, enum_subkeys, read_dword,
-    read_string, to_wide, write_dword, write_string,
+    Hive, broadcast_setting_change, decode_cmd_output, delete_value, enum_string_values,
+    enum_subkeys, hidden_cmd, read_dword, read_string, to_wide, write_dword, write_string,
 };
 use anyhow::{Result, anyhow};
-use std::process::Command;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
 };
@@ -101,20 +100,30 @@ pub fn query_msix_apps() -> Vec<MsixAppInfo> {
 }
 
 pub fn remove_msix_app(full_name: &str) -> Result<()> {
-    let out = Command::new("powershell")
+    let out = hidden_cmd("powershell")
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-WindowStyle",
             "Hidden",
             "-Command",
-            &format!("Remove-AppxPackage -Package '{}'", full_name.replace('\'', "''")),
+            &format!(
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Remove-AppxPackage -Package '{}'",
+                full_name.replace('\'', "''")
+            ),
         ])
         .output()?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(anyhow!("卸载商店应用失败（部分系统核心包受保护）"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "卸载商店应用失败（部分系统核心组件受保护）",
+                "解除安裝市集應用程式失敗（部分系統核心元件受保護）",
+                "Failed to uninstall Store app (some built-in system packages are protected)",
+            )
+        ))
     }
 }
 
@@ -150,27 +159,59 @@ pub fn set_dynamic_lock(enabled: bool) -> Result<()> {
 }
 
 pub fn lock_workstation() -> Result<()> {
-    unsafe { LockWorkStation().map_err(|e| anyhow!("锁屏失败: {}", e)) }
+    unsafe {
+        LockWorkStation().map_err(|e| {
+            anyhow!(
+                "{}",
+                crate::reg::format_windows_err(rws_core::t_cur("锁屏", "鎖定電腦", "Lock PC"), &e)
+            )
+        })
+    }
 }
 
 pub fn sign_out_user() -> Result<()> {
-    unsafe { ExitWindowsEx(EWX_LOGOFF, Default::default()).map_err(|e| anyhow!("注销失败: {}", e)) }
+    unsafe {
+        ExitWindowsEx(EWX_LOGOFF, Default::default()).map_err(|e| {
+            anyhow!(
+                "{}",
+                crate::reg::format_windows_err(rws_core::t_cur("注销", "登出", "Sign out"), &e)
+            )
+        })
+    }
 }
 
 pub fn create_local_user(username: &str, password: &str) -> Result<String> {
     let u = username.trim();
     if u.is_empty() {
-        return Err(anyhow!("用户名不能为空"));
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur("用户名不能为空", "使用者名稱不可為空", "Username cannot be empty")
+        ));
     }
-    let out = Command::new("net")
+    let out = hidden_cmd("net")
         .args(["user", u, password, "/add"])
         .output()?;
     if out.status.success() {
-        Ok(format!("已创建本地用户「{}」", u))
+        Ok(rws_core::t_cur_owned(
+            format!("已成功创建本地用户「{}」", u),
+            format!("已成功建立本機使用者「{}」", u),
+            format!("Created local user \"{}\"", u),
+        ))
     } else {
+        let err_msg = decode_cmd_output(&out.stderr);
+        let err_out = decode_cmd_output(&out.stdout);
+        let detail = if !err_msg.trim().is_empty() {
+            err_msg.trim().to_string()
+        } else {
+            err_out.trim().to_string()
+        };
         Err(anyhow!(
-            "创建用户失败: {}",
-            String::from_utf8_lossy(&out.stderr)
+            "{}",
+            rws_core::t_cur_owned(
+                format!("创建用户失败：{}", detail),
+                format!("建立使用者失敗：{}", detail),
+                format!("Failed to create user: {}", detail),
+            )
         ))
     }
 }
@@ -339,18 +380,164 @@ pub fn query_color_filter_and_kbd() -> ColorFilterState {
     }
 }
 
+const AT_CONFIG_CF_KEY: &str =
+    r"Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATConfig\colorfiltering";
+const AT_ROOT_KEY: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Accessibility";
+const WNF_EOA_COLORFILTER_CHANGED: u64 = 0x4187_0128_A3BC_2035;
+
+/// 5x5 DWM color transformation matrix (`MAGCOLOREFFECT`) used by `user32!SetDesktopColorTransform`.
+#[repr(C)]
+struct DesktopColorEffect {
+    transform: [f32; 25],
+}
+
+fn color_filter_matrix(enabled: bool, filter_type: u32) -> DesktopColorEffect {
+    let m: [f32; 25] = if !enabled {
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 1.0,
+        ]
+    } else {
+        match filter_type {
+            // 0: Grayscale (Rec.601 luminance)
+            0 => [
+                0.299, 0.299, 0.299, 0.0, 0.0,
+                0.587, 0.587, 0.587, 0.0, 0.0,
+                0.114, 0.114, 0.114, 0.0, 0.0,
+                0.0,   0.0,   0.0,   1.0, 0.0,
+                0.0,   0.0,   0.0,   0.0, 1.0,
+            ],
+            // 1: Inverted
+            1 => [
+                -1.0,  0.0,  0.0, 0.0, 0.0,
+                 0.0, -1.0,  0.0, 0.0, 0.0,
+                 0.0,  0.0, -1.0, 0.0, 0.0,
+                 0.0,  0.0,  0.0, 1.0, 0.0,
+                 1.0,  1.0,  1.0, 0.0, 1.0,
+            ],
+            // 2: Grayscale Inverted
+            2 => [
+                -0.299, -0.299, -0.299, 0.0, 0.0,
+                -0.587, -0.587, -0.587, 0.0, 0.0,
+                -0.114, -0.114, -0.114, 0.0, 0.0,
+                 0.0,    0.0,    0.0,   1.0, 0.0,
+                 1.0,    1.0,    1.0,   0.0, 1.0,
+            ],
+            // 3: Deuteranopia (red-green, green weak)
+            3 => [
+                1.0,   0.0,   0.0,  0.0, 0.0,
+                0.494, 0.506, 0.0,  0.0, 0.0,
+                0.0,   0.45,  0.55, 0.0, 0.0,
+                0.0,   0.0,   0.0,  1.0, 0.0,
+                0.0,   0.0,   0.0,  0.0, 1.0,
+            ],
+            // 4: Protanopia (red-green, red weak)
+            4 => [
+                0.567, 0.433, 0.0,   0.0, 0.0,
+                0.558, 0.442, 0.0,   0.0, 0.0,
+                0.0,   0.242, 0.758, 0.0, 0.0,
+                0.0,   0.0,   0.0,   1.0, 0.0,
+                0.0,   0.0,   0.0,   0.0, 1.0,
+            ],
+            // 5: Tritanopia (blue-yellow)
+            _ => [
+                0.95, 0.05,  0.0,   0.0, 0.0,
+                0.0,  0.433, 0.567, 0.0, 0.0,
+                0.0,  0.475, 0.525, 0.0, 0.0,
+                0.0,  0.0,   0.0,   1.0, 0.0,
+                0.0,  0.0,   0.0,   0.0, 1.0,
+            ],
+        }
+    };
+    DesktopColorEffect { transform: m }
+}
+
+fn apply_desktop_color_transform(effect: &DesktopColorEffect) -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::PCSTR;
+    type SetDesktopColorTransformFn = unsafe extern "system" fn(*const DesktopColorEffect) -> i32;
+    unsafe {
+        let u32_w = to_wide("user32.dll");
+        if let Ok(hmod) = GetModuleHandleW(PCWSTR(u32_w.as_ptr())) {
+            if let Some(proc_ptr) =
+                GetProcAddress(hmod, PCSTR(b"SetDesktopColorTransform\0".as_ptr()))
+            {
+                let func: SetDesktopColorTransformFn = std::mem::transmute(proc_ptr);
+                return func(effect as *const DesktopColorEffect) != 0;
+            }
+        }
+    }
+    false
+}
+
+fn update_at_configuration(enable_colorfilter: bool) {
+    let cur = read_string(Hive::Hkcu, AT_ROOT_KEY, "Configuration").unwrap_or_default();
+    let mut items: Vec<&str> = cur
+        .split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("colorfiltering"))
+        .collect();
+    if enable_colorfilter {
+        items.push("colorfiltering");
+    }
+    let _ = write_string(Hive::Hkcu, AT_ROOT_KEY, "Configuration", &items.join(","));
+}
+
 pub fn set_color_filter(enabled: bool, filter_type: u32) -> Result<()> {
-    write_dword(Hive::Hkcu, COLOR_FILTER_KEY, "Active", if enabled { 1 } else { 0 })?;
-    write_dword(Hive::Hkcu, COLOR_FILTER_KEY, "FilterType", filter_type.min(5))?;
+    let ft = filter_type.min(5);
+    let active_v = if enabled { 1 } else { 0 };
+    write_dword(Hive::Hkcu, COLOR_FILTER_KEY, "Active", active_v)?;
+    write_dword(Hive::Hkcu, COLOR_FILTER_KEY, "FilterType", ft)?;
+    let _ = write_dword(Hive::Hkcu, COLOR_FILTER_KEY, "HotkeyEnabled", 1);
+    let _ = write_dword(Hive::Hkcu, AT_CONFIG_CF_KEY, "Active", active_v);
+    let _ = write_dword(Hive::Hkcu, AT_CONFIG_CF_KEY, "FilterType", ft);
+    update_at_configuration(enabled);
+
+    // Directly apply live DWM color transform via user32!SetDesktopColorTransform
+    // (same kernel/DWM API invoked by Windows AtBroker.exe — takes effect in <1ms!).
+    let effect = color_filter_matrix(enabled, ft);
+    let applied = apply_desktop_color_transform(&effect);
+    crate::accessibility::publish_wnf_state(WNF_EOA_COLORFILTER_CHANGED);
     broadcast_setting_change("ColorFiltering");
+    if !applied {
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "未能应用桌面颜色滤镜（当前显示驱动或系统版本不支持 DWM 色彩矩阵）",
+                "無法套用桌面色彩濾鏡（目前顯示驅動或系統版本不支援 DWM 色彩矩陣）",
+                "Failed to apply desktop color filter (DWM color transform unsupported)",
+            )
+        ));
+    }
     Ok(())
 }
 
 pub fn set_sticky_keys(enabled: bool) -> Result<()> {
+    const SKF_STICKYKEYSON: u32 = 0x0000_0001;
+    const SKF_AVAILABLE: u32 = 0x0000_0002;
+
     let mut sk = StickyKeysRaw {
         cb_size: std::mem::size_of::<StickyKeysRaw>() as u32,
-        dw_flags: if enabled { 0x1 | 0x2 } else { 0x2 },
+        dw_flags: 0,
     };
+    unsafe {
+        // Read current flags first to preserve Hotkey / AudibleFeedback / Indicator settings!
+        let _ = SystemParametersInfoW(
+            SPI_GETSTICKYKEYS,
+            sk.cb_size,
+            Some(&mut sk as *mut _ as *mut _),
+            Default::default(),
+        );
+    }
+    sk.dw_flags |= SKF_AVAILABLE;
+    if enabled {
+        sk.dw_flags |= SKF_STICKYKEYSON;
+    } else {
+        sk.dw_flags &= !SKF_STICKYKEYSON;
+    }
     unsafe {
         SystemParametersInfoW(
             SPI_SETSTICKYKEYS,
@@ -358,19 +545,52 @@ pub fn set_sticky_keys(enabled: bool) -> Result<()> {
             Some(&mut sk as *mut _ as *mut _),
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
-        .map_err(|e| anyhow!("设置粘滞键失败: {}", e))
+        .map_err(|e| {
+            anyhow!(
+                "{}",
+                crate::reg::format_windows_err(rws_core::t_cur("设置粘滞键", "設定相黏鍵", "Set Sticky Keys"), &e)
+            )
+        })
     }
 }
 
 pub fn set_filter_keys(enabled: bool) -> Result<()> {
+    const FKF_FILTERKEYSON: u32 = 0x0000_0001;
+    const FKF_AVAILABLE: u32 = 0x0000_0002;
+
     let mut fk = FilterKeysRaw {
         cb_size: std::mem::size_of::<FilterKeysRaw>() as u32,
-        dw_flags: if enabled { 0x1 | 0x2 } else { 0x2 },
-        i_wait_msec: 1000,
-        i_delay_msec: 1000,
-        i_repeat_msec: 500,
+        dw_flags: 0,
+        i_wait_msec: 0,
+        i_delay_msec: 0,
+        i_repeat_msec: 0,
         i_bounce_msec: 0,
     };
+    unsafe {
+        // Read current flags & timings first so we never corrupt user timings or fail validation!
+        let _ = SystemParametersInfoW(
+            SPI_GETFILTERKEYS,
+            fk.cb_size,
+            Some(&mut fk as *mut _ as *mut _),
+            Default::default(),
+        );
+    }
+    fk.dw_flags |= FKF_AVAILABLE;
+    if enabled {
+        fk.dw_flags |= FKF_FILTERKEYSON;
+    } else {
+        fk.dw_flags &= !FKF_FILTERKEYSON;
+    }
+    // Windows requires either bounce mode OR slow/repeat mode (never both non-zero, never all zero).
+    if fk.i_bounce_msec > 0 {
+        fk.i_wait_msec = 0;
+        fk.i_delay_msec = 0;
+        fk.i_repeat_msec = 0;
+    } else if fk.i_wait_msec == 0 && fk.i_delay_msec == 0 && fk.i_repeat_msec == 0 {
+        fk.i_wait_msec = 1000;
+        fk.i_delay_msec = 1000;
+        fk.i_repeat_msec = 500;
+    }
     unsafe {
         SystemParametersInfoW(
             SPI_SETFILTERKEYS,
@@ -378,12 +598,17 @@ pub fn set_filter_keys(enabled: bool) -> Result<()> {
             Some(&mut fk as *mut _ as *mut _),
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
-        .map_err(|e| anyhow!("设置筛选键失败: {}", e))
+        .map_err(|e| {
+            anyhow!(
+                "{}",
+                crate::reg::format_windows_err(rws_core::t_cur("设置筛选键", "設定篩選鍵", "Set Filter Keys"), &e)
+            )
+        })
     }
 }
 
 pub fn set_firewall_profile(profile: &str, enabled: bool) -> Result<()> {
-    let out = Command::new("netsh")
+    let out = hidden_cmd("netsh")
         .args([
             "advfirewall",
             "set",
@@ -395,17 +620,38 @@ pub fn set_firewall_profile(profile: &str, enabled: bool) -> Result<()> {
     if out.status.success() {
         Ok(())
     } else {
-        Err(anyhow!("修改防火墙状态失败（需管理员权限）"))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "修改防火墙状态失败（需要管理员权限）",
+                "修改防火牆狀態失敗（需要系統管理員權限）",
+                "Failed to update Firewall state (Administrator privileges required)",
+            )
+        ))
     }
 }
 
 pub fn run_defender_quick_scan() -> Result<String> {
     let mp = r"C:\Program Files\Windows Defender\MpCmdRun.exe";
-    Command::new(mp)
+    hidden_cmd(mp)
         .args(["-Scan", "-ScanType", "1"])
         .spawn()
-        .map_err(|e| anyhow!("启动 Defender 快速扫描失败: {}", e))?;
-    Ok("已在后台启动 Windows Defender 快速病毒扫描".into())
+        .map_err(|e| {
+            anyhow!(
+                "{}",
+                rws_core::t_cur_owned(
+                    format!("启动安全扫描失败：{}", e),
+                    format!("啟動安全掃描失敗：{}", e),
+                    format!("Failed to start security scan: {}", e),
+                )
+            )
+        })?;
+    Ok(rws_core::t_cur(
+        "已在后台启动 Windows 安全中心快速扫描",
+        "已在背景啟動 Windows 安全性快速掃描",
+        "Windows Security quick scan started in background",
+    )
+    .into())
 }
 
 #[derive(Debug, Clone)]
@@ -415,38 +661,49 @@ pub struct UpdateHistoryItem {
 }
 
 pub fn query_update_history() -> Vec<UpdateHistoryItem> {
-    let out = Command::new("powershell")
+    let out = hidden_cmd("powershell")
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-WindowStyle",
             "Hidden",
             "-Command",
-            "$s=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $c=[Math]::Min(15,$s.GetTotalHistoryCount()); if($c -gt 0){ $s.QueryHistory(0,$c) | ForEach-Object { ($_.Date.ToString('yyyy-MM-dd')) + '|' + $_.Title } }",
+            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; $s=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $c=[Math]::Min(40,$s.GetTotalHistoryCount()); if($c -gt 0){ $s.QueryHistory(0,$c) | ForEach-Object { ($_.Date.ToString('yyyy-MM-dd')) + '|' + $_.Title } }",
         ])
         .output();
     let Ok(o) = out else {
         return Vec::new();
     };
-    let text = String::from_utf8_lossy(&o.stdout);
-    text.lines()
-        .filter_map(|line| {
-            let (date, title) = line.split_once('|')?;
-            if title.trim().is_empty() {
-                None
-            } else {
-                Some(UpdateHistoryItem {
-                    date: date.trim().to_string(),
-                    title: title.trim().to_string(),
-                })
+    let text = decode_cmd_output(&o.stdout);
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    for line in text.lines() {
+        let Some((date, title)) = line.split_once('|') else {
+            continue;
+        };
+        let d = date.trim().to_string();
+        let t = title.trim().to_string();
+        if t.is_empty() {
+            continue;
+        }
+        if seen.insert((d.clone(), t.clone())) {
+            items.push(UpdateHistoryItem { date: d, title: t });
+            if items.len() >= 25 {
+                break;
             }
-        })
-        .collect()
+        }
+    }
+    items
 }
 
 pub fn trigger_native_update_scan() -> Result<String> {
-    let _ = Command::new("UsoClient").arg("StartInteractiveScan").spawn();
-    Ok("已向 Windows Update 引擎发送后台检查更新指令".into())
+    let _ = hidden_cmd("UsoClient").arg("StartInteractiveScan").spawn();
+    Ok(rws_core::t_cur(
+        "已开始在后台检查 Windows 更新",
+        "已開始在背景檢查 Windows 更新",
+        "Checking for Windows updates in background",
+    )
+    .into())
 }
 
 pub fn query_active_hours() -> (u32, u32) {

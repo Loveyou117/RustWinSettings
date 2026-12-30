@@ -7,4 +7,6 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+rws-core = { path = "../core" }
 windows.workspace = true
+windows-future = "0.2"

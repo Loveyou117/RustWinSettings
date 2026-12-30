@@ -3,6 +3,23 @@ use gpui_kit::{App, Hsla, Pixels, Rgba, Window, WindowBackgroundAppearance, hsla
 use rws_core::{
     AccentPreset, AppConfig, DarkShade, Density, MaterialStyle, NavPage, ThemePreference, TintLevel,
 };
+use rws_win_api::WindowsCapabilities;
+
+/// Clamp user-chosen material to what the current Windows build actually supports.
+/// Windows 10 (< 22000) does NOT have DWM Mica / Mica Alt, so fall back cleanly to Solid.
+pub fn effective_material(pref: MaterialStyle, caps: WindowsCapabilities) -> MaterialStyle {
+    match pref {
+        MaterialStyle::MicaAlt if !caps.supports_mica_alt => {
+            if caps.supports_mica {
+                MaterialStyle::Mica
+            } else {
+                MaterialStyle::Solid
+            }
+        }
+        MaterialStyle::Mica if !caps.supports_mica => MaterialStyle::Solid,
+        other => other,
+    }
+}
 
 pub fn resolve_is_dark(pref: ThemePreference, win_apps_dark: bool) -> bool {
     match pref {
@@ -51,6 +68,7 @@ pub fn category_color(page: NavPage) -> Hsla {
         NavPage::PrivacyAndSecurity => hsla(25.0 / 360.0, 0.94, 0.54, 1.0),
         NavPage::WindowsUpdate => hsla(201.0 / 360.0, 0.94, 0.48, 1.0),
         NavPage::ShellSuite => hsla(18.0 / 360.0, 0.90, 0.52, 1.0),
+        NavPage::AppSettings => hsla(258.0 / 360.0, 0.80, 0.60, 1.0),
         NavPage::AboutApp => hsla(220.0 / 360.0, 0.75, 0.58, 1.0),
     }
 }
@@ -99,6 +117,7 @@ fn tint_mix(base: Hsla, accent: Hsla, level: TintLevel, dark: bool) -> Hsla {
 /// - Uses fast in-memory `Theme::update` for accent, dark shade, tint, and continuous px corner radius!
 pub fn apply_app_theme_diff(
     cfg: &AppConfig,
+    caps: WindowsCapabilities,
     win_apps_dark: bool,
     win_accent_rgb: Option<(u8, u8, u8)>,
     prev_dark: Option<bool>,
@@ -112,11 +131,17 @@ pub fn apply_app_theme_diff(
     } else {
         ThemeMode::Light
     };
+    let eff_mat = effective_material(cfg.material, caps);
 
-    if prev_material != Some(cfg.material) {
+    let has_window = window.is_some();
+    if prev_material != Some(eff_mat) {
         if let Some(w) = window {
-            w.set_background_appearance(window_backdrop_for(cfg.material));
+            w.set_background_appearance(window_backdrop_for(eff_mat));
         }
+    }
+
+    if has_window && caps.supports_dwm_corners {
+        rws_win_api::reg::apply_process_window_corners(cfg.corner_radius_px, false);
     }
 
     if prev_dark != Some(dark) {
@@ -128,7 +153,7 @@ pub fn apply_app_theme_diff(
     let primary_active = hsla(primary.h, primary.s, (primary.l - 0.055).max(0.24), 1.0);
     let r_lg = px(cfg.corner_radius_px.clamp(0.0, 24.0));
     let r_md = px(cfg.control_radius_px());
-    let is_glass = cfg.material != MaterialStyle::Solid;
+    let is_glass = eff_mat != MaterialStyle::Solid;
 
     Theme::update(cx, |theme| {
         theme.radius = r_md;
@@ -150,32 +175,32 @@ pub fn apply_app_theme_diff(
         if dark {
             let (raw_bg, raw_card, raw_side, raw_muted, border_c) = match cfg.dark_shade {
                 DarkShade::Slate => (
-                    hsla(222.0 / 360.0, 0.24, 0.088, 1.0),
-                    hsla(222.0 / 360.0, 0.20, 0.132, 1.0),
-                    hsla(222.0 / 360.0, 0.25, 0.072, 1.0),
-                    hsla(222.0 / 360.0, 0.18, 0.175, 1.0),
-                    hsla(220.0 / 360.0, 0.16, 0.23, 0.65),
+                    hsla(222.0 / 360.0, 0.22, 0.100, 1.0),
+                    hsla(222.0 / 360.0, 0.20, 0.142, 1.0),
+                    hsla(222.0 / 360.0, 0.26, 0.064, 1.0),
+                    hsla(222.0 / 360.0, 0.18, 0.180, 1.0),
+                    hsla(220.0 / 360.0, 0.16, 0.24, 0.68),
                 ),
                 DarkShade::Zinc => (
-                    hsla(240.0 / 360.0, 0.06, 0.082, 1.0),
-                    hsla(240.0 / 360.0, 0.06, 0.128, 1.0),
-                    hsla(240.0 / 360.0, 0.06, 0.068, 1.0),
-                    hsla(240.0 / 360.0, 0.06, 0.175, 1.0),
-                    hsla(240.0 / 360.0, 0.05, 0.23, 0.65),
+                    hsla(240.0 / 360.0, 0.06, 0.095, 1.0),
+                    hsla(240.0 / 360.0, 0.06, 0.138, 1.0),
+                    hsla(240.0 / 360.0, 0.06, 0.060, 1.0),
+                    hsla(240.0 / 360.0, 0.06, 0.180, 1.0),
+                    hsla(240.0 / 360.0, 0.05, 0.24, 0.68),
                 ),
                 DarkShade::Obsidian => (
-                    hsla(230.0 / 360.0, 0.18, 0.052, 1.0),
-                    hsla(230.0 / 360.0, 0.15, 0.096, 1.0),
-                    hsla(230.0 / 360.0, 0.20, 0.042, 1.0),
-                    hsla(230.0 / 360.0, 0.14, 0.145, 1.0),
-                    hsla(230.0 / 360.0, 0.12, 0.20, 0.70),
+                    hsla(230.0 / 360.0, 0.16, 0.066, 1.0),
+                    hsla(230.0 / 360.0, 0.15, 0.108, 1.0),
+                    hsla(230.0 / 360.0, 0.22, 0.036, 1.0),
+                    hsla(230.0 / 360.0, 0.14, 0.150, 1.0),
+                    hsla(230.0 / 360.0, 0.12, 0.21, 0.72),
                 ),
                 DarkShade::Oled => (
+                    hsla(0.0, 0.0, 0.042, 1.0),
+                    hsla(0.0, 0.0, 0.086, 1.0),
                     hsla(0.0, 0.0, 0.0, 1.0),
-                    hsla(0.0, 0.0, 0.068, 1.0),
-                    hsla(0.0, 0.0, 0.025, 1.0),
-                    hsla(0.0, 0.0, 0.125, 1.0),
-                    hsla(0.0, 0.0, 0.19, 0.72),
+                    hsla(0.0, 0.0, 0.135, 1.0),
+                    hsla(0.0, 0.0, 0.20, 0.74),
                 ),
             };
 
@@ -188,17 +213,22 @@ pub fn apply_app_theme_diff(
             theme.colors.secondary_hover = hsla(raw_muted.h, raw_muted.s, raw_muted.l + 0.05, 1.0);
 
             if is_glass {
-                let bg_alpha = match cfg.material {
-                    MaterialStyle::Acrylic => 0.44,
-                    MaterialStyle::MicaAlt => 0.34,
-                    _ => 0.26,
+                let page_alpha = match eff_mat {
+                    MaterialStyle::Acrylic => 0.62,
+                    MaterialStyle::MicaAlt => 0.56,
+                    _ => 0.52,
                 };
-                theme.colors.background = base_bg.alpha(bg_alpha);
-                theme.colors.sidebar = side_bg.alpha(0.38);
-                theme.colors.group_box = card_bg.alpha(0.70);
-                theme.colors.border = hsla(0.0, 0.0, 1.0, 0.095);
-                theme.colors.sidebar_border = hsla(0.0, 0.0, 1.0, 0.08);
-                theme.colors.sidebar_accent = hsla(0.0, 0.0, 1.0, 0.085);
+                let chrome_alpha = match eff_mat {
+                    MaterialStyle::Acrylic => 0.34,
+                    MaterialStyle::MicaAlt => 0.28,
+                    _ => 0.22,
+                };
+                theme.colors.background = base_bg.alpha(page_alpha);
+                theme.colors.sidebar = side_bg.alpha(chrome_alpha);
+                theme.colors.group_box = card_bg.alpha(0.76);
+                theme.colors.border = hsla(0.0, 0.0, 1.0, 0.105);
+                theme.colors.sidebar_border = hsla(0.0, 0.0, 1.0, 0.085);
+                theme.colors.sidebar_accent = hsla(0.0, 0.0, 1.0, 0.09);
                 theme.colors.popover = card_bg;
             } else {
                 theme.colors.background = base_bg;
@@ -206,15 +236,15 @@ pub fn apply_app_theme_diff(
                 theme.colors.group_box = card_bg;
                 theme.colors.border = border_c;
                 theme.colors.sidebar_border = border_c;
-                theme.colors.sidebar_accent = hsla(0.0, 0.0, 1.0, 0.08);
+                theme.colors.sidebar_accent = hsla(0.0, 0.0, 1.0, 0.085);
                 theme.colors.popover = card_bg;
             }
         } else {
-            // Refined Arke / Fluent Light Mode: cool alabaster canvas + elevated pure white cards + soft recessed tracks
-            let raw_bg = hsla(220.0 / 360.0, 0.24, 0.955, 1.0);
-            let raw_side = hsla(220.0 / 360.0, 0.22, 0.935, 1.0);
+            // Refined Fluent Light Mode: cool mist chrome + luminous alabaster rounded main page + pure white cards
+            let raw_bg = hsla(220.0 / 360.0, 0.26, 0.968, 1.0);
+            let raw_side = hsla(220.0 / 360.0, 0.22, 0.922, 1.0);
             let raw_card = hsla(0.0, 0.0, 1.0, 1.0);
-            let raw_muted = hsla(220.0 / 360.0, 0.16, 0.915, 1.0);
+            let raw_muted = hsla(220.0 / 360.0, 0.16, 0.912, 1.0);
 
             let base_bg = tint_mix(raw_bg, primary, cfg.surface_tint, false);
             let side_bg = tint_mix(raw_side, primary, cfg.surface_tint, false);
@@ -225,10 +255,10 @@ pub fn apply_app_theme_diff(
             theme.colors.secondary_hover = hsla(220.0 / 360.0, 0.16, 0.875, 1.0);
 
             if is_glass {
-                theme.colors.background = base_bg.alpha(0.38);
-                theme.colors.sidebar = side_bg.alpha(0.42);
-                theme.colors.group_box = card_bg.alpha(0.82);
-                theme.colors.border = hsla(222.0 / 360.0, 0.20, 0.15, 0.085);
+                theme.colors.background = base_bg.alpha(0.68);
+                theme.colors.sidebar = side_bg.alpha(0.32);
+                theme.colors.group_box = card_bg.alpha(0.86);
+                theme.colors.border = hsla(222.0 / 360.0, 0.20, 0.15, 0.095);
                 theme.colors.sidebar_border = hsla(222.0 / 360.0, 0.20, 0.15, 0.075);
                 theme.colors.sidebar_accent = hsla(222.0 / 360.0, 0.20, 0.15, 0.065);
                 theme.colors.popover = card_bg;
@@ -236,17 +266,17 @@ pub fn apply_app_theme_diff(
                 theme.colors.background = base_bg;
                 theme.colors.sidebar = side_bg;
                 theme.colors.group_box = card_bg;
-                theme.colors.border = hsla(222.0 / 360.0, 0.18, 0.87, 1.0);
-                theme.colors.sidebar_border = hsla(222.0 / 360.0, 0.18, 0.87, 1.0);
+                theme.colors.border = hsla(222.0 / 360.0, 0.18, 0.86, 1.0);
+                theme.colors.sidebar_border = hsla(222.0 / 360.0, 0.18, 0.86, 1.0);
                 theme.colors.sidebar_accent = hsla(222.0 / 360.0, 0.20, 0.15, 0.065);
                 theme.colors.popover = card_bg;
             }
         }
 
-        theme.colors.title_bar = theme.colors.sidebar;
-        theme.colors.title_bar_border = theme.colors.border;
+        theme.colors.title_bar = gpui_kit::transparent_black();
+        theme.colors.title_bar_border = gpui_kit::transparent_black();
         theme.tokens = ThemeTokens::from(&theme.colors);
     });
 
-    (dark, cfg.material)
+    (dark, eff_mat)
 }

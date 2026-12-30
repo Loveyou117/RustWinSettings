@@ -1,22 +1,22 @@
-use crate::app::{PersonalizationTab, SettingsApp, SuiteTab, SystemTab, UpdateStatus};
+use crate::app::{AppSettingsTab, SettingsApp, SuiteTab, SystemTab, UpdateStatus};
 use crate::assets::APP_LOGO_PATH;
 use crate::theme_engine::category_color;
 use crate::ui::{
-    bento_tile, card, link_row, page_header, progress_bar, section_title, status_pill,
-    switch_row_icon,
+    bento_tile, card, link_row, page_header, primary_action_button, progress_bar, section_title,
+    status_pill, subtle_action_button, switch_row_icon,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rws_core::{APP_VERSION, NavPage, QuickActionKind};
+use rws_core::{APP_VERSION, NavPage, QuickActionKind, tr, tr_owned};
 
 pub fn render(
     app: &mut SettingsApp,
     _window: &mut Window,
     cx: &mut Context<SettingsApp>,
 ) -> AnyElement {
+    let lang = app.lang();
     let sys = &app.sys_info;
     let den = app.config.density;
     let primary_drive = app.drives.first().cloned();
@@ -51,9 +51,13 @@ pub fn render(
             .gap_1p5()
             .cursor_pointer()
             .hover(|s| s.border_color(cx.theme().primary))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.suite_tab = tab;
-                this.navigate(NavPage::ShellSuite, cx);
+            .capture_any_mouse_down(cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                if ev.button == MouseButton::Left {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.suite_tab = tab;
+                    this.navigate(NavPage::ShellSuite, cx);
+                }
             }))
             .child(
                 h_flex()
@@ -68,11 +72,11 @@ pub fn render(
                     )
                     .child(status_pill(
                         if running {
-                            "运行中"
+                            tr(lang, "运行中", "執行中", "Running")
                         } else if installed {
-                            "已安装"
+                            tr(lang, "已安装", "已安裝", "Installed")
                         } else {
-                            "可一键安装"
+                            tr(lang, "未安装", "未安裝", "Not installed")
                         },
                         running,
                         cx,
@@ -93,9 +97,9 @@ pub fn render(
                     .child(if running {
                         format!("{:.1} MB", mem_mb)
                     } else if installed {
-                        "未启动".into()
+                        tr(lang, "未启动", "未啟動", "Stopped").into()
                     } else {
-                        "点击前往安装".into()
+                        tr(lang, "点击前往安装", "點擊前往安裝", "Click to install").into()
                     })
                     .child(badge),
             )
@@ -145,28 +149,56 @@ pub fn render(
                                 )
                                 .child(status_pill(
                                     if app.integration.hotkey_daemon_running {
-                                        "Win+I 已接管"
+                                        tr(lang, "已接管 Win+I", "已接管 Win+I", "Win+I Active")
                                     } else {
-                                        "原生模式"
+                                        tr(lang, "标准模式", "標準模式", "Standard")
                                     },
                                     app.integration.hotkey_daemon_running,
                                     cx,
                                 ))
                                 .when_some(update_tag, |row, tag| {
-                                    row.child(status_pill(format!("发现 {}", tag), true, cx))
+                                    row.child(status_pill(
+                                        tr_owned(
+                                            lang,
+                                            format!("发现 {}", tag),
+                                            format!("發現 {}", tag),
+                                            format!("New {}", tag),
+                                        ),
+                                        true,
+                                        cx,
+                                    ))
                                 }),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "{} · {} · 已连续运行 {} 小时 {} 分钟 · v{}",
-                                    sys.os_name,
-                                    sys.os_build,
-                                    sys.uptime_hours,
-                                    sys.uptime_minutes,
-                                    APP_VERSION
+                                .child(tr_owned(
+                                    lang,
+                                    format!(
+                                        "{} · {} · 已连续运行 {} 小时 {} 分钟 · v{}",
+                                        sys.os_name,
+                                        sys.os_build,
+                                        sys.uptime_hours,
+                                        sys.uptime_minutes,
+                                        APP_VERSION
+                                    ),
+                                    format!(
+                                        "{} · {} · 已連續執行 {} 小時 {} 分鐘 · v{}",
+                                        sys.os_name,
+                                        sys.os_build,
+                                        sys.uptime_hours,
+                                        sys.uptime_minutes,
+                                        APP_VERSION
+                                    ),
+                                    format!(
+                                        "{} · {} · Uptime {}h {}m · v{}",
+                                        sys.os_name,
+                                        sys.os_build,
+                                        sys.uptime_hours,
+                                        sys.uptime_minutes,
+                                        APP_VERSION
+                                    ),
                                 )),
                         ),
                 ),
@@ -174,34 +206,32 @@ pub fn render(
         .child(
             h_flex()
                 .gap_2()
-                .child(
-                    Button::new("home-appearance")
-                        .secondary()
-                        .small()
-                        .icon(IconName::Sparkles)
-                        .label("圆角与外观")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.personalization_tab = PersonalizationTab::AppAppearance;
-                            this.navigate(NavPage::Personalization, cx);
-                        })),
-                )
-                .child(
-                    Button::new("home-cmdk")
-                        .primary()
-                        .small()
-                        .icon(IconName::Search)
-                        .label("秒搜 (Ctrl+K)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_palette(window, cx);
-                        })),
-                ),
+                .child(subtle_action_button(
+                    "home-appearance",
+                    tr(lang, "软件设置", "軟體設定", "App Settings"),
+                    Some(IconName::Settings),
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        this.app_settings_tab = AppSettingsTab::Appearance;
+                        this.navigate(NavPage::AppSettings, cx);
+                    }),
+                ))
+                .child(primary_action_button(
+                    "home-cmdk",
+                    tr(lang, "全局搜索", "全域搜尋", "Search All"),
+                    Some(IconName::Search),
+                    cx,
+                    cx.listener(|this, _, window, cx| {
+                        this.open_palette(window, cx);
+                    }),
+                )),
         );
 
     v_flex()
         .w_full()
         .child(page_header(
-            "主页",
-            "极速无广告、全原生重构的 Windows 11 快捷控制中心",
+            NavPage::Home.title_loc(lang),
+            NavPage::Home.subtitle_loc(lang),
             None,
             cx,
         ))
@@ -213,20 +243,26 @@ pub fn render(
                 .child(bento_tile(
                     IconName::Cpu,
                     category_color(NavPage::System),
-                    "处理器",
+                    tr(lang, "处理器", "處理器", "Processor"),
                     sys.cpu_name.clone(),
-                    format!("{} 块活动显示器", app.displays.len()),
+                    tr_owned(
+                        lang,
+                        format!("{} 台活动显示器", app.displays.len()),
+                        format!("{} 部作用中顯示器", app.displays.len()),
+                        format!("{} active display(s)", app.displays.len()),
+                    ),
                     cx,
                 ))
                 .child(bento_tile(
                     IconName::Zap,
                     category_color(NavPage::Gaming),
-                    "内存与音频",
+                    tr(lang, "内存与音频", "記憶體與音訊", "Memory & Audio"),
                     ram_val,
-                    format!(
-                        "主音量 {}%{}",
-                        app.audio.volume_percent,
-                        if app.audio.muted { " (已静音)" } else { "" }
+                    tr_owned(
+                        lang,
+                        format!("主音量 {}%{}", app.audio.volume_percent, if app.audio.muted { "（已静音）" } else { "" }),
+                        format!("主音量 {}%{}", app.audio.volume_percent, if app.audio.muted { "（已靜音）" } else { "" }),
+                        format!("Volume {}%{}", app.audio.volume_percent, if app.audio.muted { " (Muted)" } else { "" }),
                     ),
                     cx,
                 ))
@@ -234,14 +270,28 @@ pub fn render(
                     bento_tile(
                         IconName::HardDrive,
                         category_color(NavPage::WindowsUpdate),
-                        "系统盘空间",
+                        tr(lang, "系统盘空间", "系統磁碟空間", "System Drive"),
                         primary_drive
                             .as_ref()
-                            .map(|d| format!("{} 可用 {:.1} GB", d.letter, d.free_gb))
-                            .unwrap_or_else(|| "正在读取...".into()),
+                            .map(|d| {
+                                tr_owned(
+                                    lang,
+                                    format!("{} 可用 {:.1} GB", d.letter, d.free_gb),
+                                    format!("{} 可用 {:.1} GB", d.letter, d.free_gb),
+                                    format!("{} {:.1} GB free", d.letter, d.free_gb),
+                                )
+                            })
+                            .unwrap_or_else(|| tr(lang, "正在读取...", "正在讀取...", "Loading...").into()),
                         primary_drive
                             .as_ref()
-                            .map(|d| format!("总计 {:.0} GB · 已用 {:.0}%", d.total_gb, d.used_percent))
+                            .map(|d| {
+                                tr_owned(
+                                    lang,
+                                    format!("总计 {:.0} GB · 已用 {:.0}%", d.total_gb, d.used_percent),
+                                    format!("總計 {:.0} GB · 已用 {:.0}%", d.total_gb, d.used_percent),
+                                    format!("{:.0} GB total · {:.0}% used", d.total_gb, d.used_percent),
+                                )
+                            })
                             .unwrap_or_default(),
                         cx,
                     )
@@ -250,7 +300,7 @@ pub fn render(
                     }),
                 ),
         )
-        .child(section_title("RUST 桌面三件套状态（支持一键安装与深度管理）", cx))
+        .child(section_title(tr(lang, "桌面组件套件", "桌面元件套件", "Desktop Suite"), cx))
         .child(
             h_flex()
                 .w_full()
@@ -258,16 +308,16 @@ pub fn render(
                 .child(suite_card(
                     "hm-argus",
                     "Argus",
-                    "GPUI 任务管理器",
+                    tr(lang, "任务管理器", "工作管理員", "Task Manager"),
                     app.argus.installed,
                     app.argus.process.running,
                     app.argus.process.total_mem_mb,
                     if app.argus.replaces_taskmgr {
-                        "已接管 TaskMgr".into()
+                        tr(lang, "已接管任务管理器", "已接管工作管理員", "Default TaskMgr").into()
                     } else if app.argus.installed {
-                        "独立运行".into()
+                        tr(lang, "独立运行", "獨立執行", "Standalone").into()
                     } else {
-                        "未安装".into()
+                        tr(lang, "可一键安装", "可一鍵安裝", "1-Click Install").into()
                     },
                     SuiteTab::Argus,
                     cx,
@@ -275,16 +325,16 @@ pub fn render(
                 .child(suite_card(
                     "hm-arke",
                     "Arke",
-                    "GPUI 资源管理器",
+                    tr(lang, "文件资源管理器", "檔案總管", "File Explorer"),
                     app.arke.installed,
                     app.arke.process.running,
                     app.arke.process.total_mem_mb,
                     if app.arke.config.open_folders_in_arke {
-                        "已接管 Explorer".into()
+                        tr(lang, "已接管资源管理器", "已接管檔案總管", "Default Explorer").into()
                     } else if app.arke.installed {
-                        "独立运行".into()
+                        tr(lang, "独立运行", "獨立執行", "Standalone").into()
                     } else {
-                        "未安装".into()
+                        tr(lang, "可一键安装", "可一鍵安裝", "1-Click Install").into()
                     },
                     SuiteTab::Arke,
                     cx,
@@ -292,30 +342,35 @@ pub fn render(
                 .child(suite_card(
                     "hm-smooth",
                     "Smooth",
-                    "原生任务栏壳层",
+                    tr(lang, "任务栏组件", "工作列元件", "Taskbar"),
                     app.smooth.installed,
                     app.smooth.process.running,
                     app.smooth.process.total_mem_mb,
                     if !app.smooth.config.tool_settings.is_empty() {
-                        "已接入本设置".into()
+                        tr(lang, "已关联本设置", "已關聯本設定", "Linked").into()
                     } else if app.smooth.installed {
-                        "已安装".into()
+                        tr(lang, "已安装", "已安裝", "Installed").into()
                     } else {
-                        "绿色版一键部署".into()
+                        tr(lang, "可一键部署", "可一鍵部署", "1-Click Deploy").into()
                     },
                     SuiteTab::Smooth,
                     cx,
                 )),
         )
-        .child(section_title("常用快捷开关（零阻塞实时响应）", cx))
+        .child(section_title(tr(lang, "常用快捷设置", "常用快捷設定", "Quick Settings"), cx))
         .child(
             card(cx)
                 .child(switch_row_icon(
                     "hm-dark",
                     den,
                     IconName::Moon,
-                    "深色模式（Windows 系统 + 应用）",
-                    "乐观刷新零卡顿，异步同步 Windows 注册表",
+                    tr(lang, "深色模式", "深色模式", "Dark mode"),
+                    tr(
+                        lang,
+                        "同步切换 Windows 系统与应用深色主题",
+                        "同步切換 Windows 系統與應用程式深色佈景主題",
+                        "Toggle dark theme across Windows and apps",
+                    ),
                     app.personalization.apps_dark_mode,
                     false,
                     cx,
@@ -327,8 +382,13 @@ pub fn render(
                     "hm-nightlight",
                     den,
                     IconName::Sun,
-                    "夜间护眼模式（原生 Gamma 色温调节）",
-                    format!("当前滤蓝光暖色强度：{}%", app.night_light_strength),
+                    tr(lang, "夜间模式", "夜間光線", "Night light"),
+                    tr_owned(
+                        lang,
+                        format!("当前色温过滤强度：{}%", app.night_light_strength),
+                        format!("目前色溫過濾強度：{}%", app.night_light_strength),
+                        format!("Current warm filter strength: {}%", app.night_light_strength),
+                    ),
                     app.night_light_on,
                     false,
                     cx,
@@ -340,11 +400,16 @@ pub fn render(
                     "hm-proxy",
                     den,
                     IconName::Globe,
-                    "系统代理",
+                    tr(lang, "系统代理", "系統 Proxy", "System proxy"),
                     if app.network.proxy_server.is_empty() {
-                        "未配置代理服务器".into()
+                        tr(lang, "未配置代理服务器", "未設定 Proxy 伺服器", "No proxy server configured").into()
                     } else {
-                        format!("当前服务器：{}", app.network.proxy_server)
+                        tr_owned(
+                            lang,
+                            format!("当前服务器：{}", app.network.proxy_server),
+                            format!("目前伺服器：{}", app.network.proxy_server),
+                            format!("Current server: {}", app.network.proxy_server),
+                        )
                     },
                     app.network.proxy_enabled,
                     false,
@@ -361,41 +426,58 @@ pub fn render(
                     } else {
                         IconName::Volume2
                     },
-                    "系统静音",
-                    format!("主音量 {}%", app.audio.volume_percent),
+                    tr(lang, "系统静音", "系統靜音", "System mute"),
+                    tr_owned(
+                        lang,
+                        format!("主音量 {}%", app.audio.volume_percent),
+                        format!("主音量 {}%", app.audio.volume_percent),
+                        format!("Master volume {}%", app.audio.volume_percent),
+                    ),
                     app.audio.muted,
-                    false,
+                    !app.win_caps.supports_modern_ctx_menu,
                     cx,
                     cx.listener(|this, _, window, cx| {
                         this.execute_quick_action(QuickActionKind::ToggleMute, window, cx);
                     }),
                 ))
-                .child(switch_row_icon(
-                    "hm-classic-menu",
-                    den,
-                    IconName::Layers,
-                    "Windows 11 经典完整右键菜单",
-                    "直接显示全部右键项，告别二次折叠",
-                    app.personalization.classic_context_menu,
-                    true,
-                    cx,
-                    cx.listener(|this, _, window, cx| {
-                        this.execute_quick_action(
-                            QuickActionKind::ToggleClassicContextMenu,
-                            window,
-                            cx,
-                        );
-                    }),
-                )),
+                .when(app.win_caps.supports_modern_ctx_menu, |c| {
+                    c.child(switch_row_icon(
+                        "hm-classic-menu",
+                        den,
+                        IconName::Layers,
+                        tr(lang, "经典右键菜单", "經典右鍵選單", "Classic right-click menu"),
+                        tr(
+                            lang,
+                            "直接显示完整右键菜单项，无需二次展开",
+                            "直接顯示完整右鍵選單項目，無須二次展開",
+                            "Show full context menu directly without clicking Show more options",
+                        ),
+                        app.personalization.classic_context_menu,
+                        true,
+                        cx,
+                        cx.listener(|this, _, window, cx| {
+                            this.execute_quick_action(
+                                QuickActionKind::ToggleClassicContextMenu,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                }),
         )
-        .child(section_title("推荐直达", cx))
+        .child(section_title(tr(lang, "推荐设置", "推薦設定", "Recommended"), cx))
         .child(
             card(cx)
                 .child(link_row(
                     "hm-go-sound",
                     IconName::Volume2,
-                    "显示分辨率、声音合成器与电源计划",
-                    "直接切换屏幕刷新率、默认播放设备与每应用独立音量",
+                    tr(lang, "显示、声音与电源", "顯示器、音效與電源", "Display, Sound & Power"),
+                    tr(
+                        lang,
+                        "调整屏幕分辨率与刷新率、音频输出设备与应用音量",
+                        "調整螢幕解析度與更新率、音訊輸出裝置與應用程式音量",
+                        "Adjust resolution, refresh rate, output devices, and per-app volume",
+                    ),
                     false,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -406,8 +488,13 @@ pub fn render(
                 .child(link_row(
                     "hm-go-takeover",
                     IconName::Blocks,
-                    "替换 Windows 自带设置 & 一键安装 Rust 三件套",
-                    "接管 Win + I、ms-settings: 协议，并下载部署 Argus / Arke / Smooth",
+                    tr(lang, "系统接管与桌面套件", "系統接管與桌面套件", "System Takeover & Desktop Suite"),
+                    tr(
+                        lang,
+                        "管理 Win + I 快捷键接管并安装或配置 Argus、Arke、Smooth",
+                        "管理 Win + I 快捷鍵接管並安裝或設定 Argus、Arke、Smooth",
+                        "Manage Win + I takeover and install or tune Argus, Arke, and Smooth",
+                    ),
                     false,
                     cx,
                     cx.listener(|this, _, _, cx| {
@@ -418,8 +505,18 @@ pub fn render(
                 .child(link_row(
                     "hm-go-about",
                     IconName::Sparkles,
-                    format!("关于 RustWinSettings v{} 与在线热更新", APP_VERSION),
-                    "检查 GitHub 最新版本、查看更新日志或重温首次引导",
+                    tr_owned(
+                        lang,
+                        format!("关于与软件更新（v{}）", APP_VERSION),
+                        format!("關於與軟體更新（v{}）", APP_VERSION),
+                        format!("About & Updates (v{})", APP_VERSION),
+                    ),
+                    tr(
+                        lang,
+                        "检查新版本更新、查看更新日志或重新运行初始引导",
+                        "檢查新版本更新、檢視更新記錄或重新執行初始引導",
+                        "Check for updates, view changelog, or re-run the setup wizard",
+                    ),
                     true,
                     cx,
                     cx.listener(|this, _, _, cx| {

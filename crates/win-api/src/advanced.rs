@@ -1,6 +1,5 @@
-use crate::reg::{Hive, read_dword, read_string, to_wide, write_dword};
+use crate::reg::{Hive, decode_cmd_output, hidden_cmd, read_dword, read_string, to_wide, write_dword};
 use anyhow::{Result, anyhow};
-use std::process::Command;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::PCWSTR;
@@ -102,13 +101,18 @@ pub fn set_developer_mode(enabled: bool) -> Result<()> {
 }
 
 pub fn sync_ntp_time() -> Result<String> {
-    let out = Command::new("w32tm").args(["/resync", "/force"]).output()?;
+    let out = hidden_cmd("w32tm").args(["/resync", "/force"]).output()?;
     if out.status.success() {
-        Ok("系统时间同步成功".into())
+        Ok(rws_core::t_cur("系统时间同步成功", "系統時間同步成功", "System time synced successfully").into())
     } else {
+        let d = decode_cmd_output(&out.stderr);
         Err(anyhow!(
-            "同步失败（请确认 Windows Time 服务已启动）: {}",
-            String::from_utf8_lossy(&out.stderr)
+            "{}",
+            rws_core::t_cur_owned(
+                format!("同步失败（请确认 Windows Time 服务已启动）：{}", d.trim()),
+                format!("同步失敗（請確認 Windows Time 服務已啟動）：{}", d.trim()),
+                format!("Time sync failed (ensure Windows Time service is running): {}", d.trim()),
+            )
         ))
     }
 }
@@ -129,7 +133,14 @@ pub fn run_shell_open(target: &str) -> Result<()> {
     if (ret.0 as isize) > 32 {
         Ok(())
     } else {
-        Err(anyhow!("打开 {} 失败", target))
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("打开 {} 失败", target),
+                format!("開啟 {} 失敗", target),
+                format!("Failed to open {}", target),
+            )
+        ))
     }
 }
 

@@ -103,17 +103,32 @@ pub fn format_bytes(bytes: u64) -> String {
 
 pub fn spawn_exe(exe: &Path, args: &[&str]) -> Result<()> {
     if !exe.exists() {
-        return Err(anyhow!("未找到可执行文件: {}", exe.display()));
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("未找到可执行文件: {}", exe.display()),
+                format!("找不到執行檔: {}", exe.display()),
+                format!("Executable not found: {}", exe.display()),
+            )
+        ));
     }
-    Command::new(exe)
-        .args(args)
-        .spawn()
-        .map_err(|e| anyhow!("启动 {} 失败: {}", exe.display(), e))?;
+    Command::new(exe).args(args).spawn().map_err(|e| {
+        anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("启动 {} 失败: {}", exe.display(), e),
+                format!("啟動 {} 失敗: {}", exe.display(), e),
+                format!("Failed to launch {}: {}", exe.display(), e),
+            )
+        )
+    })?;
     Ok(())
 }
 
 pub fn kill_process_by_name(image_name: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
     let _ = Command::new("taskkill")
+        .creation_flags(0x0800_0000)
         .args(["/F", "/IM", image_name])
         .output()?;
     Ok(())

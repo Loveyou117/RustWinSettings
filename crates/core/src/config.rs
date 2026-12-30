@@ -54,6 +54,27 @@ pub enum Density {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum AppLanguage {
+    #[default]
+    System,
+    ZhCn,
+    ZhTw,
+    EnUs,
+}
+
+impl AppLanguage {
+    pub fn from_cli_str(s: &str) -> Self {
+        match s.trim().to_lowercase().as_str() {
+            "zh-cn" | "zh_cn" | "chinesesimplified" | "chs" | "zh" => Self::ZhCn,
+            "zh-tw" | "zh_tw" | "chinesetraditional" | "cht" => Self::ZhTw,
+            "en" | "en-us" | "en_us" | "english" => Self::EnUs,
+            _ => Self::System,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum TintLevel {
     None,
     #[default]
@@ -67,6 +88,9 @@ pub struct AppConfig {
     pub onboarding_done: bool,
     pub last_seen_version: String,
     pub auto_check_updates: bool,
+    pub language: AppLanguage,
+    /// Bottom-right toast auto-dismiss seconds (default 6; 0 = permanent until closed).
+    pub toast_duration_secs: u32,
     pub theme: ThemePreference,
     pub dark_shade: DarkShade,
     pub material: MaterialStyle,
@@ -82,7 +106,9 @@ pub struct AppConfig {
     pub show_category_colors: bool,
     pub intercept_win_i: bool,
     pub intercept_ms_settings: bool,
+    pub intercept_desktop_context: bool,
     pub autostart_hotkey_daemon: bool,
+    pub autostart_app: bool,
 }
 
 impl Default for AppConfig {
@@ -91,6 +117,8 @@ impl Default for AppConfig {
             onboarding_done: false,
             last_seen_version: String::new(),
             auto_check_updates: true,
+            language: AppLanguage::System,
+            toast_duration_secs: 6,
             theme: ThemePreference::System,
             dark_shade: DarkShade::Slate,
             material: MaterialStyle::Mica,
@@ -105,7 +133,9 @@ impl Default for AppConfig {
             show_category_colors: true,
             intercept_win_i: false,
             intercept_ms_settings: false,
+            intercept_desktop_context: false,
             autostart_hotkey_daemon: false,
+            autostart_app: false,
         }
     }
 }

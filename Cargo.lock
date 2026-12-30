@@ -5180,7 +5180,7 @@ dependencies = [
 
 [[package]]
 name = "rust-win-settings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5288,7 +5288,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rws-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -5297,7 +5297,7 @@ dependencies = [
 
 [[package]]
 name = "rws-hotkey-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows 0.61.3",
  "winresource",
@@ -5305,10 +5305,11 @@ dependencies = [
 
 [[package]]
 name = "rws-shell-suite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "chrono",
+ "rws-core",
  "rws-updater",
  "rws-win-api",
  "serde_json",
@@ -5319,7 +5320,7 @@ dependencies = [
 
 [[package]]
 name = "rws-updater"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "rws-core",
@@ -5330,11 +5331,13 @@ dependencies = [
 
 [[package]]
 name = "rws-win-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "chrono",
+ "rws-core",
  "windows 0.61.3",
+ "windows-future 0.2.1",
 ]
 
 [[package]]

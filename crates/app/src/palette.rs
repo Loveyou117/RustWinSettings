@@ -4,15 +4,20 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rws_core::search_catalog;
+use rws_core::{search_catalog, tr};
 
 pub fn render_command_palette(
     app: &mut SettingsApp,
     _window: &mut Window,
     cx: &mut Context<SettingsApp>,
 ) -> AnyElement {
+    let lang = app.lang();
     let query = app.palette_input.read(cx).value().to_string();
-    let results = search_catalog(&query);
+    let supports_modern_ctx = app.win_caps.supports_modern_ctx_menu;
+    let results: Vec<_> = search_catalog(&query)
+        .into_iter()
+        .filter(|r| supports_modern_ctx || r.item.id != "act.classic_menu")
+        .collect();
     let max_idx = results.len().saturating_sub(1);
     if app.palette_selected > max_idx {
         app.palette_selected = max_idx;
@@ -26,6 +31,7 @@ pub fn render_command_palette(
         .absolute()
         .inset_0()
         .bg(gpui_kit::black().opacity(0.48))
+        .occlude()
         .flex()
         .justify_center()
         .items_start()
@@ -33,6 +39,7 @@ pub fn render_command_palette(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
                 this.palette_open = false;
                 cx.notify();
             }),
@@ -65,10 +72,8 @@ pub fn render_command_palette(
                                 .text_color(cx.theme().muted_foreground),
                         )
                         .child(
-                            div().flex_1().child(
-                                Input::new(&app.palette_input)
-                                    .appearance(false)
-                                    .small(),
+                            div().flex_1().h(px(34.0)).flex().items_center().child(
+                                Input::new(&app.palette_input).appearance(false),
                             ),
                         )
                         .child(
@@ -104,9 +109,15 @@ pub fn render_command_palette(
                                 .cursor_pointer()
                                 .when(is_sel, |d| d.bg(cx.theme().sidebar_accent))
                                 .hover(|d| d.bg(cx.theme().sidebar_accent))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.execute_quick_action(action.clone(), window, cx);
-                                }))
+                                .capture_any_mouse_down(
+                                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                        if ev.button == MouseButton::Left {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                            this.execute_quick_action(action.clone(), window, cx);
+                                        }
+                                    }),
+                                )
                                 .child(
                                     v_flex()
                                         .flex_1()
@@ -148,8 +159,18 @@ pub fn render_command_palette(
                         .justify_between()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("全原生零跳转 · 搜索全部 Windows 11 设置与三件套命令")
-                        .child("↑↓ 选择 · Enter 执行 · Esc 关闭"),
+                        .child(tr(
+                            lang,
+                            "快速检索系统设置与常用快捷操作",
+                            "快速檢索系統設定與常用快捷操作",
+                            "Quickly search system settings & actions",
+                        ))
+                        .child(tr(
+                            lang,
+                            "↑↓ 选择 · Enter 执行 · Esc 关闭",
+                            "↑↓ 選擇 · Enter 執行 · Esc 關閉",
+                            "↑↓ Select · Enter Run · Esc Close",
+                        )),
                 ),
         )
         .into_any_element()

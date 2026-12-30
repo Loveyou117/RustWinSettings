@@ -2,6 +2,9 @@
 
 mod app;
 mod assets;
+mod datetime_picker;
+mod extra_modals;
+mod modals;
 mod onboarding;
 mod pages;
 mod palette;
@@ -13,38 +16,109 @@ use app::SettingsApp;
 use assets::SlimAssets;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
-use rws_core::{AppConfig, NavPage, route_ms_settings_uri};
+use rws_core::{AppConfig, AppLanguage, MaterialStyle, NavPage, SettingsRoute, route_ms_settings_full};
 use rws_shell_suite::smooth;
-use rws_win_api::{integration, personalization};
+use rws_win_api::{integration, personalization, query_windows_capabilities};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
+    // Uninstaller / user recovery entrypoint: restores all stock Windows settings hooks cleanly.
     if args.iter().any(|a| a.eq_ignore_ascii_case("--restore-settings")) {
         let _ = integration::restore_all_native_settings();
         let _ = smooth::clear_smooth_settings_binding();
         let mut cfg = AppConfig::load();
         cfg.intercept_win_i = false;
         cfg.intercept_ms_settings = false;
+        cfg.intercept_desktop_context = false;
         cfg.autostart_hotkey_daemon = false;
+        cfg.autostart_app = false;
+        let caps = query_windows_capabilities();
+        if !caps.supports_mica
+            && matches!(cfg.material, MaterialStyle::Mica | MaterialStyle::MicaAlt)
+        {
+            cfg.material = MaterialStyle::Solid;
+        }
         let _ = cfg.save();
         return;
     }
 
-    let initial_page = if args.iter().any(|a| a.eq_ignore_ascii_case("--appearance")) {
-        NavPage::Personalization
-    } else {
-        args.iter()
-            .skip(1)
-            .find(|a| a.to_lowercase().starts_with("ms-settings:"))
-            .map(|uri| route_ms_settings_uri(uri))
-            .unwrap_or(NavPage::Home)
-    };
+    // Silent post-install initializer called by Inno Setup to persist chosen language & takeover mode.
+    if args.iter().any(|a| a.eq_ignore_ascii_case("--init-install")) {
+        let mut cfg = AppConfig::load();
+        for a in &args {
+            if let Some(lang_val) = a.strip_prefix("--lang=") {
+                cfg.language = AppLanguage::from_cli_str(lang_val);
+            } else if let Some(mode) = a.strip_prefix("--takeover=") {
+                match mode.to_lowercase().as_str() {
+                    "hotkey" => {
+                        cfg.intercept_win_i = true;
+                        cfg.autostart_hotkey_daemon = true;
+                        cfg.intercept_ms_settings = false;
+                        cfg.intercept_desktop_context = false;
+                        let _ = integration::set_hotkey_autostart(true);
+                        let _ = integration::start_hotkey_daemon();
+                        let _ = integration::set_ms_settings_intercepted(false);
+                        let _ = integration::set_desktop_context_intercepted(false);
+                    }
+                    "full" => {
+                        cfg.intercept_win_i = true;
+                        cfg.autostart_hotkey_daemon = true;
+                        cfg.intercept_ms_settings = true;
+                        cfg.intercept_desktop_context = true;
+                        let _ = integration::set_full_system_takeover(true);
+                    }
+                    _ => {
+                        cfg.intercept_win_i = false;
+                        cfg.autostart_hotkey_daemon = false;
+                        cfg.intercept_ms_settings = false;
+                        cfg.intercept_desktop_context = false;
+                    }
+                }
+            }
+        }
+        let caps = query_windows_capabilities();
+        if !caps.supports_mica
+            && matches!(cfg.material, MaterialStyle::Mica | MaterialStyle::MicaAlt)
+        {
+            cfg.material = MaterialStyle::Solid;
+        }
+        let _ = cfg.save();
+        return;
+    }
+
+    let raw_uri = args
+        .iter()
+        .skip(1)
+        .find(|a| a.to_lowercase().starts_with("ms-settings:"))
+        .cloned();
 
     let force_onboarding = args
         .iter()
         .any(|a| a.eq_ignore_ascii_case("--onboarding") || a.eq_ignore_ascii_case("--onboarding-step2"));
     let force_whats_new = args.iter().any(|a| a.eq_ignore_ascii_case("--whats-new"));
+
+    // Single-instance IPC: if RustWinSettings is already running, forward the URI and focus it!
+    if !force_onboarding && !force_whats_new {
+        let forward_uri = raw_uri.as_deref().unwrap_or("ms-settings:home");
+        if integration::try_forward_uri_to_running_instance(forward_uri) {
+            return;
+        }
+    }
+
+    let initial_route = if args.iter().any(|a| a.eq_ignore_ascii_case("--appearance")) {
+        SettingsRoute {
+            page: NavPage::AppSettings,
+            sub_tab: Some("appearance"),
+        }
+    } else if let Some(uri) = &raw_uri {
+        route_ms_settings_full(uri)
+    } else {
+        SettingsRoute {
+            page: NavPage::Home,
+            sub_tab: None,
+        }
+    };
 
     gpui_kit::application()
         .with_assets(SlimAssets)
@@ -52,11 +126,19 @@ fn main() {
             gpui_kit::init(cx);
             app::bind_keys(cx);
 
-            let cfg = AppConfig::load();
+            let mut cfg = AppConfig::load();
+            rws_core::set_active_lang(rws_core::ResolvedLang::from_pref(cfg.language));
+            let caps = query_windows_capabilities();
+            if !caps.supports_mica
+                && matches!(cfg.material, MaterialStyle::Mica | MaterialStyle::MicaAlt)
+            {
+                cfg.material = MaterialStyle::Solid;
+            }
             let pers = personalization::query_personalization();
             let win_accent = integration::read_windows_accent_rgb();
             let (applied_dark, applied_material) = theme_engine::apply_app_theme_diff(
                 &cfg,
+                caps,
                 pers.apps_dark_mode,
                 win_accent,
                 None,
@@ -69,17 +151,18 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(900.0), px(620.0))),
-                window_background: theme_engine::window_backdrop_for(cfg.material),
+                window_background: theme_engine::window_backdrop_for(applied_material),
                 ..TitleBar::window_options()
             };
 
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| {
                     SettingsApp::new(
-                        initial_page,
+                        initial_route,
                         force_onboarding,
                         force_whats_new,
                         cfg,
+                        caps,
                         applied_dark,
                         applied_material,
                         window,

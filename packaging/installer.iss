@@ -1,5 +1,5 @@
-#ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+﻿#ifndef MyAppVersion
+  #define MyAppVersion "0.1.1"
 #endif
 
 #define MyAppName "RustWinSettings"
@@ -27,18 +27,47 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequiredOverridesAllowed=dialog
 CloseApplications=yes
 CloseApplicationsFilter=*.exe
+ShowLanguageDialog=yes
+LanguageDetectionMethod=uilanguage
 
 [Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl,languages\ChineseSimplified.isl"
+Name: "chinesetraditional"; MessagesFile: "compiler:Default.isl,languages\ChineseTraditional.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+chinesesimplified.TakeoverGroup=Windows 系统设置接管方式（卸载时自动完整还原）：
+chinesesimplified.TakeoverNone=暂不接管系统默认设置（作为独立程序使用）
+chinesesimplified.TakeoverHotkey=仅接管 Win + I 快捷键（开机自动守护快捷键）
+chinesesimplified.TakeoverFull=全面接管系统设置入口（Win + I、ms-settings: 协议与桌面右键「显示设置 / 个性化」）
+chinesesimplified.RestoreShortcut=还原 Windows 默认设置
+chinesesimplified.LaunchNow=立即启动 RustWinSettings
+
+chinesetraditional.TakeoverGroup=Windows 系統設定接管方式（解除安裝時自動完整還原）：
+chinesetraditional.TakeoverNone=暫不接管系統預設設定（作為獨立程式使用）
+chinesetraditional.TakeoverHotkey=僅接管 Win + I 快速鍵（開機自動守護快速鍵）
+chinesetraditional.TakeoverFull=全面接管系統設定入口（Win + I、ms-settings: 協定與桌面右鍵「顯示設定 / 個人化」）
+chinesetraditional.RestoreShortcut=還原 Windows 預設設定
+chinesetraditional.LaunchNow=立即啟動 RustWinSettings
+
+english.TakeoverGroup=Windows Settings Takeover Mode (fully restored on uninstall):
+english.TakeoverNone=Do not replace Windows Settings (standalone app only)
+english.TakeoverHotkey=Intercept Win + I hotkey only (auto-start hotkey daemon)
+english.TakeoverFull=Full takeover (Win + I, ms-settings: protocol, Desktop Display & Personalize)
+english.RestoreShortcut=Restore Windows Default Settings
+english.LaunchNow=Launch RustWinSettings now
+
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut (创建桌面快捷方式)"; GroupDescription: "Additional shortcuts:"
-Name: "autostart_hotkey"; Description: "Auto-start Win+I interception daemon (开机自启 Win+I 接管守护)"; GroupDescription: "Windows 11 Integration:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "takeover_none"; Description: "{cm:TakeoverNone}"; GroupDescription: "{cm:TakeoverGroup}"; Flags: exclusive unchecked
+Name: "takeover_hotkey"; Description: "{cm:TakeoverHotkey}"; GroupDescription: "{cm:TakeoverGroup}"; Flags: exclusive
+Name: "takeover_full"; Description: "{cm:TakeoverFull}"; GroupDescription: "{cm:TakeoverGroup}"; Flags: exclusive unchecked
 
 [Files]
 Source: "..\target\release\RustWinSettings.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -48,16 +77,15 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\Restore Windows Default Settings"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-settings"
-Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:RestoreShortcut}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-settings"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RustWinSettingsHotkey"; ValueData: """{app}\rws-hotkey.exe"""; Flags: uninsdeletevalue; Tasks: autostart_hotkey
-
 [Run]
-Filename: "{app}\rws-hotkey.exe"; Flags: nowait skipifsilent; Tasks: autostart_hotkey
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName} now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=none"; Flags: runhidden waituntilterminated; Tasks: takeover_none
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=hotkey"; Flags: runhidden waituntilterminated; Tasks: takeover_hotkey
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=full"; Flags: runhidden waituntilterminated; Tasks: takeover_full
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-settings"; Flags: runhidden; RunOnceId: "RestoreDefaultSettings"
