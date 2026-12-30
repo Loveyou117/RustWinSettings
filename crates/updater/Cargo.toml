@@ -1,0 +1,12 @@
+[package]
+name = "rws-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rws-core = { path = "../core" }
+sha2.workspace = true
+ureq.workspace = true
+zip.workspace = true

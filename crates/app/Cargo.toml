@@ -1,0 +1,21 @@
+[package]
+name = "rust-win-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "RustWinSettings"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+rws-core = { path = "../core" }
+rws-win-api = { path = "../win-api" }
+rws-shell-suite = { path = "../shell-suite" }
+rws-updater = { path = "../updater" }
+gpui-kit = { version = "1.2", default-features = false, features = ["gpui-fast", "component", "assets"] }
+
+[build-dependencies]
+winresource.workspace = true

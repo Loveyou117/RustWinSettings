@@ -1,0 +1,15 @@
+[package]
+name = "rws-shell-suite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+toml_edit.workspace = true
+zip.workspace = true
+rws-win-api = { path = "../win-api" }
+rws-updater = { path = "../updater" }
+windows.workspace = true
