@@ -20,12 +20,13 @@ if ($LASTEXITCODE -ne 0) { throw "git push origin main failed" }
 git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 push origin $tag --force
 if ($LASTEXITCODE -ne 0) { throw "git push origin $tag failed" }
 
+$distDir = "dist\$tag"
 $assets = @(
-    "dist\RustWinSettings-$Version-x64-setup.exe",
-    "dist\RustWinSettings-$Version-x64-portable.zip",
-    "dist\RustWinSettings-$Version-x64.exe",
-    "dist\SHA256SUMS.txt",
-    "dist\release-notes.zh-CN.md"
+    "$distDir\RustWinSettings-$Version-x64-setup.exe",
+    "$distDir\RustWinSettings-$Version-x64-portable.zip",
+    "$distDir\RustWinSettings-$Version-x64.exe",
+    "$distDir\SHA256SUMS.txt",
+    "$distDir\release-notes.zh-CN.md"
 )
 foreach ($a in $assets) {
     if (-not (Test-Path $a)) { throw "缺少发布文件: $a（请先运行 .\packaging\build-release.ps1 -Version $Version）" }
@@ -40,9 +41,9 @@ $ErrorActionPreference = $prevEap
 if ($relExists) {
     gh release upload $tag @assets --clobber
     if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
-    gh release edit $tag --title "RustWinSettings $tag" --notes-file "dist\release-notes.zh-CN.md"
+    gh release edit $tag --title "RustWinSettings $tag" --notes-file "$distDir\release-notes.zh-CN.md"
 } else {
-    gh release create $tag @assets --title "RustWinSettings $tag" --notes-file "dist\release-notes.zh-CN.md"
+    gh release create $tag @assets --title "RustWinSettings $tag" --notes-file "$distDir\release-notes.zh-CN.md"
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 }
 

@@ -30,7 +30,10 @@ if (-not $SkipCargoBuild) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
 }
 
-$distDir = Join-Path $RepoRoot "dist"
+$distRoot = Join-Path $RepoRoot "dist"
+$distDir = Join-Path $distRoot "v$Version"
+New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
+# Only refresh the current version's directory; always preserve previous versions in dist\v*
 if (Test-Path $distDir) { Remove-Item $distDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
@@ -57,7 +60,7 @@ Remove-Item $stageDir -Recurse -Force
 Write-Host "=== [4/5] Building Inno Setup x64 Installer (.exe) ===" -ForegroundColor Cyan
 $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($iscc) {
-    & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $PSScriptRoot "installer.iss")
+    & $iscc.Source "/DMyAppVersion=$Version" "/DMyAppOutputDir=$distDir" (Join-Path $PSScriptRoot "installer.iss")
     if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed" }
 } else {
     Write-Warning "ISCC.exe not found; skipping Inno Setup installer."

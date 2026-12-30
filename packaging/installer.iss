@@ -1,6 +1,9 @@
 ﻿#ifndef MyAppVersion
   #define MyAppVersion "0.1.1"
 #endif
+#ifndef MyAppOutputDir
+  #define MyAppOutputDir "..\dist\v" + MyAppVersion
+#endif
 
 #define MyAppName "RustWinSettings"
 #define MyAppPublisher "Loveyou117"
@@ -20,7 +23,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
-OutputDir=..\dist
+OutputDir={#MyAppOutputDir}
 OutputBaseFilename=RustWinSettings-{#MyAppVersion}-x64-setup
 SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
