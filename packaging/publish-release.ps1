@@ -15,9 +15,9 @@ if ($LASTEXITCODE -ne 0) {
 gh auth setup-git
 
 $tag = "v$Version"
-git push -u origin main
+git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 push -u origin main
 if ($LASTEXITCODE -ne 0) { throw "git push origin main failed" }
-git push origin $tag --force
+git -c http.version=HTTP/1.1 -c http.postBuffer=524288000 push origin $tag --force
 if ($LASTEXITCODE -ne 0) { throw "git push origin $tag failed" }
 
 $assets = @(
