@@ -268,7 +268,12 @@ pub fn render(
                         format!("版本更新記錄（v{} · {}）", cl.version, cl.date),
                         format!("Release Notes (v{} · {})", cl.version, cl.date),
                     ),
-                    tr(lang, "查看当前版本的新增功能与优化记录", "檢視目前版本的新增功能與最佳化記錄", "View new features and optimizations in this release"),
+                    tr(
+                        lang,
+                        "查看当前版本的新增功能、优化改进与 Bug 修复记录",
+                        "檢視目前版本的新增功能、最佳化改進與 Bug 修復記錄",
+                        "View new features, optimizations, and bug fixes in this release",
+                    ),
                     subtle_action_button(
                         "ab-whats-new",
                         tr(lang, "查看更新内容", "檢視更新內容", "What's New"),

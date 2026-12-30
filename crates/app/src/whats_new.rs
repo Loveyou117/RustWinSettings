@@ -4,6 +4,7 @@ use crate::ui::{ghost_icon_button, primary_action_button};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, StyledExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rws_core::{changelog_for, tr, tr_owned};
 
@@ -210,9 +211,9 @@ pub fn render_whats_new(
                                                         .text_color(cx.theme().foreground)
                                                         .child(tr(
                                                             lang,
-                                                            "性能优化与体验打磨",
-                                                            "效能最佳化與體驗打磨",
-                                                            "Performance & Polish",
+                                                            "优化改进",
+                                                            "最佳化改進",
+                                                            "Optimizations & Improvements",
                                                         )),
                                                 ),
                                         )
@@ -221,7 +222,47 @@ pub fn render_whats_new(
                                             cx.theme().success,
                                             cx,
                                         )),
-                                ),
+                                )
+                                .when(!cl.fixes.is_empty(), |scroll| {
+                                    scroll.child(
+                                        v_flex()
+                                            .w_full()
+                                            .min_w_0()
+                                            .p_4()
+                                            .rounded(card_r)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .bg(cx.theme().group_box)
+                                            .gap_3()
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        Icon::new(IconName::Shield)
+                                                            .small()
+                                                            .text_color(cx.theme().warning),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_semibold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(tr(
+                                                                lang,
+                                                                "修复的 Bug",
+                                                                "修復的 Bug",
+                                                                "Bug Fixes",
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(bullet_list(
+                                                cl.fixes,
+                                                cx.theme().warning,
+                                                cx,
+                                            )),
+                                    )
+                                }),
                         )
                         .child(Scrollbar::vertical(&app.whats_new_scroll)),
                 )
