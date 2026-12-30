@@ -264,8 +264,9 @@ where
         if let Ok(resp) = http_agent().get(&sums.download_url).call() {
             if let Ok(txt) = resp.into_string() {
                 for line in txt.lines() {
-                    let mut parts = line.split_whitespace();
+                    let mut parts = line.trim_start_matches('\u{feff}').split_whitespace();
                     if let (Some(expected), Some(fname)) = (parts.next(), parts.next()) {
+                        let expected = expected.trim_start_matches('\u{feff}');
                         let fname = fname.trim_start_matches('*');
                         if fname.eq_ignore_ascii_case(&asset.name)
                             && !expected.eq_ignore_ascii_case(&actual_sha)
@@ -438,5 +439,15 @@ mod tests {
         };
         let best = pick_self_update_asset(&rel).unwrap();
         assert_eq!(best.name, "RustWinSettings-0.1.0-x64.exe");
+    }
+
+    #[test]
+    fn strips_utf8_bom_when_parsing_sha256sums() {
+        let bom_line = "\u{feff}8df4a11a8e3f9f970d4f55a11ae3916cfdbb91897ac85faa65324556ba9d9219  RustWinSettings-0.1.1-x64.exe";
+        let mut parts = bom_line.trim_start_matches('\u{feff}').split_whitespace();
+        let expected = parts.next().unwrap();
+        let fname = parts.next().unwrap();
+        assert_eq!(expected, "8df4a11a8e3f9f970d4f55a11ae3916cfdbb91897ac85faa65324556ba9d9219");
+        assert_eq!(fname, "RustWinSettings-0.1.1-x64.exe");
     }
 }

@@ -76,7 +76,8 @@ $hashLines = Get-ChildItem $distDir -File |
         $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         "$h  $($_.Name)"
     }
-$hashLines | Set-Content (Join-Path $distDir "SHA256SUMS.txt") -Encoding UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $distDir "SHA256SUMS.txt"), (($hashLines -join "`n") + "`n"), $utf8NoBom)
 
 Write-Host "`nRelease artifacts ready in $distDir :" -ForegroundColor Green
 Get-ChildItem $distDir | Format-Table Name, Length, LastWriteTime
