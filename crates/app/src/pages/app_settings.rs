@@ -8,12 +8,12 @@ use crate::ui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rws_core::{
     AccentPreset, AppLanguage, DarkShade, Density, MaterialStyle, NavPage, ThemePreference,
     TintLevel, tr, tr_owned,
 };
-use rws_shell_suite::smooth;
 use rws_win_api::integration;
 
 pub fn render(
@@ -661,33 +661,44 @@ fn render_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                     cx,
                 ))
                 .child(setting_row(
-                    tr(lang, "关联 Smooth 任务栏设置入口", "關聯 Smooth 工作列設定入口", "Bind Smooth Taskbar Settings"),
-                    tr(lang, "从 Smooth 任务栏点击「设置」直接打开本软件", "從 Smooth 工作列點擊「設定」直接開啟本軟體", "Open RustWinSettings from Smooth taskbar Settings button"),
-                    subtle_action_button(
-                        "as-bind-smooth",
-                        tr(lang, "一键关联", "一鍵關聯", "Bind"),
-                        None,
-                        cx,
-                        cx.listener(|_this, _, _, cx| {
-                            cx.spawn(async move |this, cx| {
-                                let res = cx
-                                    .background_executor()
-                                    .spawn(async { smooth::bind_this_app_as_smooth_settings() })
-                                    .await;
-                                let _ = this.update(cx, |this, cx| {
-                                    let l = this.lang();
-                                    match res {
-                                        Ok(_) => this.toast_ok(
-                                            tr(l, "已关联 Smooth 任务栏设置入口", "已關聯 Smooth 工作列設定入口", "Bound to Smooth taskbar Settings"),
-                                            cx,
-                                        ),
-                                        Err(e) => this.toast_err(format!("{}", e), cx),
+                    tr(lang, "当前运行权限状态", "目前執行權限狀態", "Current Privilege Level"),
+                    if app.integration.is_elevated {
+                        tr(lang, "已具备管理员权限，可完整修改防火墙、内核隔离、可选功能与系统更新设置", "已具備系統管理員權限，可完整修改防火牆、核心隔離、選用功能與更新設定", "Running as Administrator with full access to all system settings")
+                    } else {
+                        tr(lang, "当前为标准权限，部分系统级开关（防火墙/内核隔离/开发者模式）需要管理员权限", "目前為標準權限，部分系統級開關需要系統管理員權限", "Running as standard user; some system-wide settings require Administrator")
+                    },
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(status_pill(
+                            if app.integration.is_elevated {
+                                tr(lang, "管理员权限", "系統管理員", "Administrator")
+                            } else {
+                                tr(lang, "标准用户", "標準使用者", "Standard User")
+                            },
+                            app.integration.is_elevated,
+                            cx,
+                        ))
+                        .when(!app.integration.is_elevated, |row| {
+                            row.child(primary_action_button(
+                                "as-relaunch-admin",
+                                tr(lang, "以管理员重启", "以管理員重啟", "Relaunch as Admin"),
+                                Some(IconName::Shield),
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Ok(exe) = std::env::current_exe() {
+                                        if let Err(e) = rws_win_api::reg::shell_execute_runas(
+                                            &exe.to_string_lossy(),
+                                            None,
+                                        ) {
+                                            this.toast_err(format!("{}", e), cx);
+                                        } else {
+                                            cx.quit();
+                                        }
                                     }
-                                });
-                            })
-                            .detach();
+                                }),
+                            ))
                         }),
-                    ),
                     false,
                     cx,
                 ))
@@ -724,7 +735,6 @@ fn render_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                                         .background_executor()
                                         .spawn(async {
                                             let _ = integration::restore_all_native_settings();
-                                            let _ = smooth::clear_smooth_settings_binding();
                                             integration::query_integration_state()
                                         })
                                         .await;

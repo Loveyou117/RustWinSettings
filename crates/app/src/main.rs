@@ -5,6 +5,7 @@ mod assets;
 mod datetime_picker;
 mod extra_modals;
 mod modals;
+mod net_app_modals;
 mod onboarding;
 mod pages;
 mod palette;
@@ -17,7 +18,6 @@ use assets::SlimAssets;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rws_core::{AppConfig, AppLanguage, MaterialStyle, NavPage, SettingsRoute, route_ms_settings_full};
-use rws_shell_suite::smooth;
 use rws_win_api::{integration, personalization, query_windows_capabilities};
 
 fn main() {
@@ -26,7 +26,6 @@ fn main() {
     // Uninstaller / user recovery entrypoint: restores all stock Windows settings hooks cleanly.
     if args.iter().any(|a| a.eq_ignore_ascii_case("--restore-settings")) {
         let _ = integration::restore_all_native_settings();
-        let _ = smooth::clear_smooth_settings_binding();
         let mut cfg = AppConfig::load();
         cfg.intercept_win_i = false;
         cfg.intercept_ms_settings = false;

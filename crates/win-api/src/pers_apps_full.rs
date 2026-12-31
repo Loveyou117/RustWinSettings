@@ -1,26 +1,28 @@
 use crate::reg::{
     Hive, broadcast_setting_change, decode_cmd_output, delete_value, enum_string_values,
-    format_windows_err, hidden_cmd, read_binary, read_dword, read_string, to_wide, write_binary,
-    write_dword, write_string,
+    enum_subkeys, format_windows_err, hidden_cmd, is_current_process_elevated, read_binary,
+    read_dword, read_string, resolve_mui_string, shell_execute_open, shell_execute_runas, to_wide,
+    write_binary, write_dword, write_string,
 };
 use anyhow::{Result, anyhow};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::AddFontResourceW;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
 };
 use windows::Win32::UI::Shell::{
-    ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA, DesktopWallpaper,
-    IDesktopWallpaper, IShellItemArray, OPENASINFO, SHAppBarMessage, SHCNE_ASSOCCHANGED,
-    SHCNF_IDLIST, SHChangeNotify, SHCreateShellItemArrayFromIDLists, SHOpenWithDialog,
-    SHParseDisplayName, DESKTOP_SLIDESHOW_OPTIONS, DSO_SHUFFLEIMAGES,
+    ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA, ASSOCF_NONE,
+    ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW, DESKTOP_SLIDESHOW_OPTIONS, DSO_SHUFFLEIMAGES,
+    DesktopWallpaper, IDesktopWallpaper, IShellItemArray, SHAppBarMessage, SHCNE_ASSOCCHANGED,
+    SHCNF_IDLIST, SHChangeNotify, SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_BROADCAST, SMTO_ABORTIFHUNG, SPI_SETSCREENSAVEACTIVE, SPI_SETSCREENSAVETIMEOUT,
-    SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SendMessageTimeoutW, SystemParametersInfoW, WM_FONTCHANGE,
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SPI_SETCURSORS, SPI_SETSCREENSAVEACTIVE,
+    SPI_SETSCREENSAVETIMEOUT, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SendMessageTimeoutW,
+    SystemParametersInfoW, WM_FONTCHANGE,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 // ============================================================================
 // 23–30. Personalization: Slideshow, Spotlight, Screensaver, Taskbar Extras,
@@ -358,38 +360,539 @@ pub fn set_dynamic_lighting(enabled: bool, ambient: bool, brightness: u32) -> Re
 }
 
 // ============================================================================
-// 31–33. Default App Chooser, Windows Optional Features (DISM), App Aliases
+// 30b. Windows Native Themes (.theme) & Mouse Cursor Schemes
 // ============================================================================
 
-/// Opens Windows' native "Choose how to open this file/protocol" picker dialog (`SHOpenWithDialog`)
-/// directly anchored over our own HWND so users can change default apps without jumping to stock Settings!
-pub fn open_default_app_chooser(target_ext_or_uri: &str) -> Result<()> {
-    let hwnd = crate::reg::find_current_process_main_hwnd();
-    let sample_path = if target_ext_or_uri.starts_with('.') {
-        let tmp = std::env::temp_dir().join(format!("rws_default_sample{}", target_ext_or_uri));
-        let _ = std::fs::write(&tmp, "");
-        tmp.to_string_lossy().to_string()
-    } else {
-        // For http/https protocols, open Windows default browser picker via OpenWith or sample .html
-        let tmp = std::env::temp_dir().join("rws_default_browser.html");
-        let _ = std::fs::write(&tmp, "<html></html>");
-        tmp.to_string_lossy().to_string()
-    };
-    let w_file = to_wide(&sample_path);
-    let info = OPENASINFO {
-        pcszFile: PCWSTR(w_file.as_ptr()),
-        pcszClass: PCWSTR::null(),
-        oaifInFlags: windows::Win32::UI::Shell::OPEN_AS_INFO_FLAGS(0x0000_0001 | 0x0000_0002),
-    };
-    unsafe {
-        SHOpenWithDialog(Some(hwnd), &info).map_err(|e| {
-            anyhow!(
-                "{}",
-                format_windows_err(rws_core::t_cur("打开默认应用选择器", "開啟預設應用程式選擇器", "Open default app chooser"), &e)
-            )
-        })?;
+#[derive(Debug, Clone)]
+pub struct WindowsThemeItem {
+    pub path: String,
+    pub display_name: String,
+    pub wallpaper_path: String,
+    pub apps_dark: bool,
+    pub system_dark: bool,
+    pub accent_rgb: (u8, u8, u8),
+    pub is_custom: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CursorSchemeItem {
+    pub name: String,
+    pub values: String,
+    pub is_user: bool,
+}
+
+fn expand_win_env(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    for (var, env_k) in [
+        ("%SystemRoot%", "SystemRoot"),
+        ("%SYSTEMROOT%", "SystemRoot"),
+        ("%windir%", "SystemRoot"),
+        ("%WINDIR%", "SystemRoot"),
+        ("%LOCALAPPDATA%", "LOCALAPPDATA"),
+        ("%APPDATA%", "APPDATA"),
+        ("%USERPROFILE%", "USERPROFILE"),
+        ("%ResourceDir%", "SystemRoot"),
+    ] {
+        if s.contains(var) {
+            let val = if var == "%ResourceDir%" {
+                format!(
+                    r"{}\Resources",
+                    std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+                )
+            } else {
+                std::env::var(env_k).unwrap_or_default()
+            };
+            s = s.replace(var, &val);
+        }
     }
+    s
+}
+
+pub fn parse_theme_file(path: &Path, is_custom: bool) -> Option<WindowsThemeItem> {
+    let raw_bytes = std::fs::read(path).ok()?;
+    let text = if raw_bytes.starts_with(&[0xFF, 0xFE]) {
+        let u16s: Vec<u16> = raw_bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        decode_cmd_output(&raw_bytes)
+    };
+
+    let mut section = String::new();
+    let mut display_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Theme")
+        .to_string();
+    let mut wallpaper_path = String::new();
+    let mut apps_dark = false;
+    let mut system_dark = false;
+    let mut accent_rgb = (0u8, 120u8, 212u8);
+
+    for line in text.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with(';') {
+            continue;
+        }
+        if l.starts_with('[') && l.ends_with(']') {
+            section = l[1..l.len() - 1].to_lowercase();
+            continue;
+        }
+        let Some((k, v)) = l.split_once('=') else {
+            continue;
+        };
+        let key = k.trim().to_lowercase();
+        let val = v.trim();
+        match (section.as_str(), key.as_str()) {
+            ("theme", "displayname") => {
+                let resolved = resolve_mui_string(val);
+                if !resolved.is_empty() && !resolved.starts_with('@') {
+                    display_name = resolved;
+                }
+            }
+            ("control panel\\desktop", "wallpaper") => {
+                let exp = expand_win_env(val);
+                if !exp.is_empty() {
+                    wallpaper_path = exp;
+                }
+            }
+            ("visualstyles", "appmode") => {
+                apps_dark = val.eq_ignore_ascii_case("dark");
+            }
+            ("visualstyles", "systemmode") => {
+                system_dark = val.eq_ignore_ascii_case("dark");
+            }
+            ("visualstyles", "colorizationcolor") => {
+                // Format: 0xAARRGGBB
+                let hex = val.trim_start_matches("0x").trim_start_matches("0X");
+                if let Ok(argb) = u32::from_str_radix(hex, 16) {
+                    let r = ((argb >> 16) & 0xFF) as u8;
+                    let g = ((argb >> 8) & 0xFF) as u8;
+                    let b = (argb & 0xFF) as u8;
+                    if r > 0 || g > 0 || b > 0 {
+                        accent_rgb = (r, g, b);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Fallback for dark.theme if VisualStyles omitted AppMode
+    let stem_l = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if stem_l == "dark" {
+        apps_dark = true;
+        system_dark = true;
+    }
+
+    Some(WindowsThemeItem {
+        path: path.to_string_lossy().to_string(),
+        display_name,
+        wallpaper_path,
+        apps_dark,
+        system_dark,
+        accent_rgb,
+        is_custom,
+    })
+}
+
+pub fn query_windows_themes() -> Vec<WindowsThemeItem> {
+    let mut out = Vec::new();
+    let sys_dir = PathBuf::from(r"C:\Windows\Resources\Themes");
+    if let Ok(rd) = std::fs::read_dir(&sys_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("theme"))
+                .unwrap_or(false)
+            {
+                if let Some(item) = parse_theme_file(&p, false) {
+                    out.push(item);
+                }
+            }
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let user_dir = PathBuf::from(local).join(r"Microsoft\Windows\Themes");
+        if let Ok(rd) = std::fs::read_dir(&user_dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("theme"))
+                    .unwrap_or(false)
+                {
+                    if let Some(item) = parse_theme_file(&p, true) {
+                        out.push(item);
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.is_custom.cmp(&b.is_custom).then_with(|| a.display_name.cmp(&b.display_name)));
+    out
+}
+
+pub fn apply_windows_theme(theme: &WindowsThemeItem) -> Result<()> {
+    // Apply wallpaper, dark/light mode, and accent color directly via native Win32/COM
+    // without popping up the legacy Personalization Control Panel window!
+    let _ = crate::personalization::set_dark_mode(theme.apps_dark, theme.system_dark);
+    let _ = crate::personalization::set_windows_accent_color(
+        theme.accent_rgb.0,
+        theme.accent_rgb.1,
+        theme.accent_rgb.2,
+    );
+    if !theme.wallpaper_path.is_empty() && Path::new(&theme.wallpaper_path).exists() {
+        let _ = crate::integration::set_wallpaper(&theme.wallpaper_path);
+    }
+    let _ = write_string(
+        Hive::Hkcu,
+        r"Software\Microsoft\Windows\CurrentVersion\Themes",
+        "CurrentTheme",
+        &theme.path,
+    );
+    broadcast_setting_change("ImmersiveColorSet");
     Ok(())
+}
+
+pub fn save_current_theme(name: &str) -> Result<String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur("请输入主题名称", "請輸入佈景主題名稱", "Enter a theme name")
+        ));
+    }
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let dir = local.join(r"Microsoft\Windows\Themes");
+    std::fs::create_dir_all(&dir)?;
+    let safe: String = clean
+        .chars()
+        .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
+        .collect();
+    let dst = dir.join(format!("{}.theme", safe));
+    let wp = crate::integration::read_current_wallpaper();
+    let p = crate::personalization::query_personalization();
+    let (r, g, b) = crate::integration::read_windows_accent_rgb().unwrap_or((0, 120, 212));
+    let content = format!(
+        "[Theme]\r\nDisplayName={}\r\n\r\n[Control Panel\\Desktop]\r\nWallpaper={}\r\nPicturePosition=4\r\n\r\n[VisualStyles]\r\nPath=%SystemRoot%\\resources\\themes\\Aero\\Aero.msstyles\r\nColorStyle=NormalColor\r\nSize=NormalSize\r\nColorizationColor=0xC4{:02X}{:02X}{:02X}\r\nSystemMode={}\r\nAppMode={}\r\n\r\n[MasterThemeSelector]\r\nMTSM=RJSPBS\r\n",
+        clean,
+        wp,
+        r,
+        g,
+        b,
+        if p.system_dark_mode { "Dark" } else { "Light" },
+        if p.apps_dark_mode { "Dark" } else { "Light" },
+    );
+    std::fs::write(&dst, content)?;
+    Ok(dst.to_string_lossy().to_string())
+}
+
+const CURSOR_ROLE_NAMES: &[&str] = &[
+    "Arrow",
+    "Help",
+    "AppStarting",
+    "Wait",
+    "Crosshair",
+    "IBeam",
+    "NWPen",
+    "No",
+    "SizeNS",
+    "SizeWE",
+    "SizeNWSE",
+    "SizeNESW",
+    "SizeAll",
+    "UpArrow",
+    "Hand",
+];
+
+pub fn query_cursor_schemes() -> (String, bool, Vec<CursorSchemeItem>) {
+    let active = read_string(Hive::Hkcu, r"Control Panel\Cursors", "").unwrap_or_default();
+    let arrow = read_string(Hive::Hkcu, r"Control Panel\Cursors", "Arrow").unwrap_or_default();
+    let is_custom = is_custom_cursor_active(&active, &arrow);
+
+    let mut seen = std::collections::HashSet::new();
+    let mut list = Vec::new();
+    list.push(CursorSchemeItem {
+        name: "Windows 默认".into(),
+        values: String::new(),
+        is_user: false,
+    });
+    seen.insert("windows 默认".to_string());
+
+    for (name, val) in enum_string_values(Hive::Hkcu, r"Control Panel\Cursors\Schemes") {
+        if !name.trim().is_empty() && seen.insert(name.to_lowercase()) {
+            list.push(CursorSchemeItem {
+                name,
+                values: val,
+                is_user: true,
+            });
+        }
+    }
+    for (name, val) in enum_string_values(
+        Hive::Hklm,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes",
+    ) {
+        if !name.trim().is_empty() && seen.insert(name.to_lowercase()) {
+            list.push(CursorSchemeItem {
+                name,
+                values: val,
+                is_user: false,
+            });
+        }
+    }
+    (
+        if active.trim().is_empty() {
+            "Windows 默认".into()
+        } else {
+            active
+        },
+        is_custom,
+        list,
+    )
+}
+
+pub fn is_custom_cursor_active(scheme_name: &str, arrow_path: &str) -> bool {
+    let s = scheme_name.trim().to_lowercase();
+    let a = arrow_path.trim().to_lowercase();
+    let is_default_name = s.is_empty()
+        || s == "windows default"
+        || s == "windows aero"
+        || s == "windows 默认"
+        || s == "windows 预设"
+        || s.starts_with("windows black")
+        || s.starts_with("windows inverted")
+        || s.starts_with("windows standard");
+    if !is_default_name {
+        return true;
+    }
+    if !a.is_empty()
+        && !a.contains(r"\windows\cursors\aero_")
+        && !a.contains(r"%systemroot%\cursors\aero_")
+        && !a.contains(r"\windows\cursors\beam_")
+    {
+        return true;
+    }
+    false
+}
+
+pub fn apply_cursor_scheme(scheme_name: &str, scheme_values: &str) -> Result<()> {
+    let key = r"Control Panel\Cursors";
+    if scheme_values.trim().is_empty()
+        || scheme_name == "Windows 默认"
+        || scheme_name.eq_ignore_ascii_case("Windows Default")
+    {
+        write_string(Hive::Hkcu, key, "", "")?;
+        write_dword(Hive::Hkcu, key, "Scheme Source", 0)?;
+        for role in CURSOR_ROLE_NAMES {
+            let _ = write_string(Hive::Hkcu, key, role, "");
+        }
+    } else {
+        write_string(Hive::Hkcu, key, "", scheme_name)?;
+        write_dword(Hive::Hkcu, key, "Scheme Source", 1)?;
+        let parts: Vec<&str> = scheme_values.split(',').collect();
+        for (idx, role) in CURSOR_ROLE_NAMES.iter().enumerate() {
+            let p = parts.get(idx).copied().unwrap_or("").trim();
+            let _ = write_string(Hive::Hkcu, key, role, p);
+        }
+    }
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    }
+    broadcast_setting_change("Cursors");
+    Ok(())
+}
+
+// ============================================================================
+// 31–33. Default App Chooser (Native In-App + Modern OpenWith),
+//        Windows Optional Features (DISM + Fast Registry Fallback), App Aliases
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub struct DefaultAppCandidate {
+    pub prog_id: String,
+    pub display_name: String,
+    pub command_hint: String,
+}
+
+/// Resolves a raw ProgID (e.g. `MSEdgeHTM`, `AppX4mntx...`) into a human-friendly app name.
+pub fn resolve_friendly_prog_id(prog_id: &str) -> String {
+    let p = prog_id.trim();
+    if p.is_empty() || p == "系统默认" {
+        return p.to_string();
+    }
+    let w = to_wide(p);
+    let mut buf = [0u16; 260];
+    let mut len = buf.len() as u32;
+    let hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_FRIENDLYAPPNAME,
+            PCWSTR(w.as_ptr()),
+            PCWSTR::null(),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    if hr.is_ok() && len > 1 {
+        let name = crate::reg::from_wide_slice(&buf[..(len as usize).min(buf.len())]);
+        if !name.trim().is_empty() {
+            return name.trim().to_string();
+        }
+    }
+    // Fallback: HKCR\<ProgID>\Application\ApplicationName or default value
+    if let Some(app_name) = read_string(Hive::Hkcr, &format!(r"{}\Application", p), "ApplicationName") {
+        let r = resolve_mui_string(&app_name);
+        if !r.is_empty() && !r.starts_with('@') {
+            return r;
+        }
+    }
+    if let Some(def) = read_string(Hive::Hkcr, p, "") {
+        let r = resolve_mui_string(&def);
+        if !r.is_empty() && !r.starts_with('@') && r.len() < 48 {
+            return r;
+        }
+    }
+    p.to_string()
+}
+
+/// Enumerates registered handler apps for a protocol (`http`/`https`) or file extension (`.pdf`, `.txt`, `.png`, `.mp4`).
+pub fn query_candidate_apps_for_assoc(target: &str) -> Vec<DefaultAppCandidate> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut push_prog = |prog_id: String, fallback_name: Option<String>| {
+        let pid = prog_id.trim().to_string();
+        if pid.is_empty() || !seen.insert(pid.to_lowercase()) {
+            return;
+        }
+        let disp = fallback_name
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| resolve_friendly_prog_id(&pid));
+        let cmd = read_string(Hive::Hkcr, &format!(r"{}\shell\open\command", pid), "")
+            .unwrap_or_default();
+        out.push(DefaultAppCandidate {
+            prog_id: pid,
+            display_name: disp,
+            command_hint: cmd,
+        });
+    };
+
+    if target.eq_ignore_ascii_case("http") || target.eq_ignore_ascii_case("https") {
+        for client in enum_subkeys(Hive::Hklm, r"SOFTWARE\Clients\StartMenuInternet") {
+            let base = format!(r"SOFTWARE\Clients\StartMenuInternet\{}", client);
+            let disp = read_string(Hive::Hklm, &base, "").unwrap_or_else(|| client.clone());
+            if let Some(pid) =
+                read_string(Hive::Hklm, &format!(r"{}\Capabilities\URLAssociations", base), target)
+            {
+                push_prog(pid, Some(disp));
+            }
+        }
+        for (app_name, cap_path) in
+            enum_string_values(Hive::Hklm, r"SOFTWARE\RegisteredApplications")
+        {
+            if let Some(pid) =
+                read_string(Hive::Hklm, &format!(r"{}\URLAssociations", cap_path), target)
+            {
+                push_prog(pid, Some(app_name));
+            }
+        }
+    } else {
+        let ext = if target.starts_with('.') {
+            target.to_string()
+        } else {
+            format!(".{}", target)
+        };
+        for (pid, _) in enum_string_values(
+            Hive::Hkcu,
+            &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\OpenWithProgids", ext),
+        ) {
+            push_prog(pid, None);
+        }
+        for (pid, _) in enum_string_values(Hive::Hkcr, &format!(r"{}\OpenWithProgids", ext)) {
+            push_prog(pid, None);
+        }
+        for (app_name, cap_path) in
+            enum_string_values(Hive::Hklm, r"SOFTWARE\RegisteredApplications")
+        {
+            if let Some(pid) =
+                read_string(Hive::Hklm, &format!(r"{}\FileAssociations", cap_path), &ext)
+            {
+                push_prog(pid, Some(app_name));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    out
+}
+
+/// Applies a chosen default handler for a file extension, or launches Windows's modern `OpenWith.exe`
+/// ("Always" chooser) for UCPD-protected associations — NEVER showing the legacy blue Settings redirect popup!
+pub fn apply_default_app_choice(target_ext_or_uri: &str, prog_id: &str) -> Result<String> {
+    let is_ucpd_protected = matches!(
+        target_ext_or_uri.to_lowercase().as_str(),
+        "http" | "https" | ".pdf"
+    );
+    if target_ext_or_uri.starts_with('.') && !is_ucpd_protected {
+        // Direct user-level class association for non-UCPD extensions (.txt, .png, .mp4, etc.)
+        let class_key = format!(r"Software\Classes\{}", target_ext_or_uri);
+        write_string(Hive::Hkcu, &class_key, "", prog_id)?;
+        let _ = write_string(
+            Hive::Hkcu,
+            &format!(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\OpenWithProgids",
+                target_ext_or_uri
+            ),
+            prog_id,
+            "",
+        );
+        unsafe {
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        }
+        return Ok(rws_core::t_cur_owned(
+            format!("已将 {} 默认应用设为「{}」", target_ext_or_uri, resolve_friendly_prog_id(prog_id)),
+            format!("已將 {} 預設應用程式設為「{}」", target_ext_or_uri, resolve_friendly_prog_id(prog_id)),
+            format!("Set default app for {} to \"{}\"", target_ext_or_uri, resolve_friendly_prog_id(prog_id)),
+        ));
+    }
+
+    // For UCPD-protected types (.pdf, http, https): use Windows's modern OpenWith.exe on a sample file
+    // (shows the modern Fluent "Always / Just once" picker, never the legacy blue redirect popup).
+    open_default_app_chooser(target_ext_or_uri)?;
+    Ok(rws_core::t_cur(
+        "已打开系统现代选择面板，请选择目标应用并点击「始终」完成切换",
+        "已開啟系統現代選擇面板，請選擇目標應用程式並點擊「永遠」完成切換",
+        "Opened Windows modern app picker; select your app and click \"Always\"",
+    )
+    .into())
+}
+
+/// Launches Windows' modern `OpenWith.exe` picker for a file extension/protocol (avoids legacy blue popup).
+pub fn open_default_app_chooser(target_ext_or_uri: &str) -> Result<()> {
+    let ext = if target_ext_or_uri.starts_with('.') {
+        target_ext_or_uri
+    } else {
+        ".html"
+    };
+    let tmp = std::env::temp_dir().join(format!("rws_default_sample{}", ext));
+    if !tmp.exists() {
+        let _ = std::fs::write(&tmp, "");
+    }
+    let tmp_str = tmp.to_string_lossy().to_string();
+    let openwith = r"C:\Windows\System32\OpenWith.exe";
+    if Path::new(openwith).exists() {
+        shell_execute_open(openwith, Some(&format!("\"{}\"", tmp_str)))
+    } else {
+        shell_execute_open("rundll32.exe", Some(&format!("shell32.dll,OpenAs_RunDLL {}", tmp_str)))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -399,32 +902,40 @@ pub struct OptionalFeatureItem {
     pub installed: bool,
 }
 
-pub fn query_optional_features() -> Vec<OptionalFeatureItem> {
-    let out = hidden_cmd("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-WindowsCapability -Online -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'OpenSSH|WMIC|Rsat|Hello|Paint|WordPad|Notepad|StepsRecorder|VBSCRIPT|Snipping|NetFx|MathRecognizer|DirectX|Print' } | Select-Object -First 35 | ForEach-Object { $_.Name + '|' + $_.State }",
-        ])
-        .output();
-    let Ok(o) = out else {
-        return Vec::new();
-    };
-    let text = decode_cmd_output(&o.stdout);
+/// Instant (< 50 ms) registry read of Windows Capabilities via Component Based Servicing (works even non-elevated!).
+pub fn query_optional_features_fast_registry() -> Vec<OptionalFeatureItem> {
+    let cap_root = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\CapabilityIndex";
+    let pkg_root = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages";
+    let caps = enum_subkeys(Hive::Hklm, cap_root);
     let mut items = Vec::new();
-    for line in text.lines() {
-        let Some((name, state)) = line.split_once('|') else { continue };
-        let nm = name.trim();
-        if nm.is_empty() {
+    for cap_family in caps {
+        // Filter noisy language/font/OCR packs so the user sees actionable optional features first
+        let low = cap_family.to_lowercase();
+        if low.starts_with("language.") || low.starts_with("analog.") || low.starts_with("onecore.") {
             continue;
         }
-        let pretty = nm.split("~~~~").next().unwrap_or(nm).replace('.', " · ");
-        let installed = state.trim().eq_ignore_ascii_case("Installed");
+        let sub_key = format!(r"{}\{}", cap_root, cap_family);
+        let entries = enum_string_values(Hive::Hklm, &sub_key);
+        let mut installed = false;
+        let mut full_cap_name = format!("{}~~~~0.0.1.0", cap_family);
+        for (pkg_name, _) in &entries {
+            if !pkg_name.is_empty() {
+                if let Some(st) = read_dword(Hive::Hklm, &format!(r"{}\{}", pkg_root, pkg_name), "CurrentState") {
+                    // 112 (0x70) = Installed, 80 (0x50) = Superseded/Installed
+                    if st == 112 || st == 0x70 {
+                        installed = true;
+                    }
+                }
+            }
+        }
+        if let Some((first_v, _)) = entries.first() {
+            if first_v.contains("~~~~") {
+                full_cap_name = first_v.clone();
+            }
+        }
+        let pretty = cap_family.replace('.', " · ");
         items.push(OptionalFeatureItem {
-            name: nm.to_string(),
+            name: full_cap_name,
             display_name: pretty,
             installed,
         });
@@ -433,12 +944,68 @@ pub fn query_optional_features() -> Vec<OptionalFeatureItem> {
     items
 }
 
+pub fn query_optional_features() -> Vec<OptionalFeatureItem> {
+    if is_current_process_elevated() {
+        let out = hidden_cmd("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-WindowsCapability -Online -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '^(Language\\.|Analog\\.|OneCore\\.)' } | Select-Object -First 80 | ForEach-Object { $_.Name + '|' + $_.State }",
+            ])
+            .output();
+        if let Ok(o) = out {
+            let text = decode_cmd_output(&o.stdout);
+            let mut items = Vec::new();
+            for line in text.lines() {
+                let Some((name, state)) = line.split_once('|') else {
+                    continue;
+                };
+                let nm = name.trim();
+                if nm.is_empty() {
+                    continue;
+                }
+                let pretty = nm.split("~~~~").next().unwrap_or(nm).replace('.', " · ");
+                let installed = state.trim().eq_ignore_ascii_case("Installed");
+                items.push(OptionalFeatureItem {
+                    name: nm.to_string(),
+                    display_name: pretty,
+                    installed,
+                });
+            }
+            if !items.is_empty() {
+                items.sort_by(|a, b| {
+                    b.installed
+                        .cmp(&a.installed)
+                        .then_with(|| a.display_name.cmp(&b.display_name))
+                });
+                return items;
+            }
+        }
+    }
+    // Instant registry fallback (always succeeds even if non-elevated or DISM busy)
+    query_optional_features_fast_registry()
+}
+
 pub fn set_optional_feature(feature_name: &str, install: bool) -> Result<()> {
     let verb = if install {
         "Add-WindowsCapability"
     } else {
         "Remove-WindowsCapability"
     };
+    let ps_cmd = format!(
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {} -Online -Name '{}'",
+        verb,
+        feature_name.replace('\'', "''")
+    );
+    if !is_current_process_elevated() {
+        return shell_execute_runas(
+            "powershell.exe",
+            Some(&format!("-NoProfile -ExecutionPolicy Bypass -Command \"{}\"", ps_cmd)),
+        );
+    }
     let out = hidden_cmd("powershell")
         .args([
             "-NoProfile",
@@ -446,11 +1013,7 @@ pub fn set_optional_feature(feature_name: &str, install: bool) -> Result<()> {
             "-WindowStyle",
             "Hidden",
             "-Command",
-            &format!(
-                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {} -Online -Name '{}'",
-                verb,
-                feature_name.replace('\'', "''")
-            ),
+            &ps_cmd,
         ])
         .output()?;
     if out.status.success() {
@@ -460,9 +1023,9 @@ pub fn set_optional_feature(feature_name: &str, install: bool) -> Result<()> {
         Err(anyhow!(
             "{}",
             rws_core::t_cur_owned(
-                format!("修改可选功能失败（需管理员权限）：{}", d.trim()),
-                format!("修改選用功能失敗（需系統管理員權限）：{}", d.trim()),
-                format!("Optional feature update failed (Administrator required): {}", d.trim()),
+                format!("修改可选功能失败：{}", d.trim()),
+                format!("修改選用功能失敗：{}", d.trim()),
+                format!("Optional feature update failed: {}", d.trim()),
             )
         ))
     }
@@ -533,4 +1096,40 @@ pub fn set_app_execution_alias(exe_name: &str, enabled: bool) -> Result<()> {
         let _ = write_string(Hive::Hkcu, reg_key, exe_name, &active_p.to_string_lossy());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_custom_vs_default_cursor_schemes() {
+        assert!(!is_custom_cursor_active("", ""));
+        assert!(!is_custom_cursor_active("Windows 默认", ""));
+        assert!(!is_custom_cursor_active("Windows Default", r"C:\Windows\Cursors\aero_arrow.cur"));
+        assert!(is_custom_cursor_active("[致美化] 流畅光标", r"C:\Windows\Cursors\Fluent\normal.cur"));
+        assert!(is_custom_cursor_active("", r"C:\Users\Admin\AppData\Local\Cursors\custom.ani"));
+    }
+
+    #[test]
+    fn parses_windows_theme_file_metadata() {
+        let tmp = std::env::temp_dir().join("rws_unit_test_sample.theme");
+        let content = "[Theme]\r\nDisplayName=My Sample Dark\r\n[Control Panel\\Desktop]\r\nWallpaper=C:\\Windows\\Web\\Wallpaper\\Windows\\img0.jpg\r\n[VisualStyles]\r\nSystemMode=Dark\r\nAppMode=Dark\r\nAutoColorization=0\r\nColorizationColor=0xC40078D4\r\n";
+        std::fs::write(&tmp, content).unwrap();
+        let parsed = parse_theme_file(&tmp, false).expect("theme should parse");
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(parsed.display_name, "My Sample Dark");
+        assert!(parsed.apps_dark);
+        assert!(parsed.system_dark);
+        assert_eq!(parsed.accent_rgb, (0x00, 0x78, 0xD4));
+        assert!(parsed.wallpaper_path.ends_with("img0.jpg"));
+    }
+
+    #[test]
+    fn queries_windows_themes_and_optional_features_non_empty() {
+        let themes = query_windows_themes();
+        assert!(!themes.is_empty(), "should find built-in Windows .theme files");
+        let feats = query_optional_features_fast_registry();
+        assert!(!feats.is_empty(), "CBS CapabilityIndex registry should return optional features");
+    }
 }

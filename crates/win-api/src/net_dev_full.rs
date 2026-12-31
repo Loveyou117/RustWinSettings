@@ -426,6 +426,335 @@ pub fn set_adapter_dhcp_ipv4(adapter: &str) -> Result<()> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct AdapterIpEditConfig {
+    pub manual: bool,
+    pub ipv4_enabled: bool,
+    pub ipv4_addr: String,
+    pub ipv4_mask: String,
+    pub ipv4_gateway: String,
+    pub ipv4_dns_primary: String,
+    pub ipv4_dns_secondary: String,
+    pub ipv4_doh_primary: crate::network::DohMode,
+    pub ipv4_doh_secondary: crate::network::DohMode,
+    pub ipv6_enabled: bool,
+    pub ipv6_addr: String,
+    pub ipv6_prefix_len: String,
+    pub ipv6_gateway: String,
+    pub ipv6_dns_primary: String,
+    pub ipv6_dns_secondary: String,
+    pub ipv6_doh_primary: crate::network::DohMode,
+    pub ipv6_doh_secondary: crate::network::DohMode,
+}
+
+#[derive(Debug, Clone)]
+pub struct AdapterDnsEditConfig {
+    pub manual: bool,
+    pub ipv4_enabled: bool,
+    pub ipv4_dns_primary: String,
+    pub ipv4_dns_secondary: String,
+    pub ipv4_doh_primary: crate::network::DohMode,
+    pub ipv4_doh_secondary: crate::network::DohMode,
+    pub ipv6_enabled: bool,
+    pub ipv6_dns_primary: String,
+    pub ipv6_dns_secondary: String,
+    pub ipv6_doh_primary: crate::network::DohMode,
+    pub ipv6_doh_secondary: crate::network::DohMode,
+}
+
+fn apply_doh_rule(server_ip: &str, mode: crate::network::DohMode) {
+    let ip = server_ip.trim();
+    if ip.is_empty() {
+        return;
+    }
+    match mode {
+        crate::network::DohMode::Off => {
+            let _ = hidden_cmd("netsh")
+                .args(["dns", "delete", "encryption", &format!("server={}", ip)])
+                .output();
+        }
+        crate::network::DohMode::ManualOnly | crate::network::DohMode::AutoTemplate => {
+            let allow_fb = if mode == crate::network::DohMode::AutoTemplate {
+                "yes"
+            } else {
+                "no"
+            };
+            let _ = hidden_cmd("netsh")
+                .args([
+                    "dns",
+                    "add",
+                    "encryption",
+                    &format!("server={}", ip),
+                    "autoupgrade=yes",
+                    &format!("udpfallback={}", allow_fb),
+                ])
+                .output();
+        }
+    }
+}
+
+pub fn apply_adapter_dns_config(adapter: &str, cfg: &AdapterDnsEditConfig) -> Result<()> {
+    if !cfg.manual {
+        let r4 = hidden_cmd("netsh")
+            .args([
+                "interface",
+                "ip",
+                "set",
+                "dns",
+                &format!("name={}", adapter),
+                "source=dhcp",
+            ])
+            .output()?;
+        let _ = hidden_cmd("netsh")
+            .args([
+                "interface",
+                "ipv6",
+                "set",
+                "dnsservers",
+                &format!("name={}", adapter),
+                "source=dhcp",
+            ])
+            .output();
+        if !r4.status.success() {
+            let d = decode_cmd_output(&r4.stderr);
+            return Err(anyhow!(
+                "{}",
+                rws_core::t_cur_owned(
+                    format!("恢复自动 DNS 失败：{}", d.trim()),
+                    format!("還原自動 DNS 失敗：{}", d.trim()),
+                    format!("Failed to restore automatic DNS: {}", d.trim()),
+                )
+            ));
+        }
+        return Ok(());
+    }
+
+    if cfg.ipv4_enabled {
+        let p4 = cfg.ipv4_dns_primary.trim();
+        let s4 = cfg.ipv4_dns_secondary.trim();
+        if p4.is_empty() {
+            let _ = hidden_cmd("netsh")
+                .args([
+                    "interface",
+                    "ip",
+                    "set",
+                    "dns",
+                    &format!("name={}", adapter),
+                    "source=dhcp",
+                ])
+                .output();
+        } else {
+            let r1 = hidden_cmd("netsh")
+                .args([
+                    "interface",
+                    "ip",
+                    "set",
+                    "dns",
+                    &format!("name={}", adapter),
+                    "static",
+                    p4,
+                    "validate=no",
+                ])
+                .output()?;
+            if !r1.status.success() {
+                let d = decode_cmd_output(&r1.stderr);
+                return Err(anyhow!(
+                    "{}",
+                    rws_core::t_cur_owned(
+                        format!("设置 IPv4 首选 DNS 失败：{}", d.trim()),
+                        format!("設定 IPv4 慣用 DNS 失敗：{}", d.trim()),
+                        format!("Failed to set IPv4 primary DNS: {}", d.trim()),
+                    )
+                ));
+            }
+            apply_doh_rule(p4, cfg.ipv4_doh_primary);
+            if !s4.is_empty() {
+                let _ = hidden_cmd("netsh")
+                    .args([
+                        "interface",
+                        "ip",
+                        "add",
+                        "dns",
+                        &format!("name={}", adapter),
+                        s4,
+                        "index=2",
+                        "validate=no",
+                    ])
+                    .output();
+                apply_doh_rule(s4, cfg.ipv4_doh_secondary);
+            }
+        }
+    }
+
+    if cfg.ipv6_enabled {
+        let p6 = cfg.ipv6_dns_primary.trim();
+        let s6 = cfg.ipv6_dns_secondary.trim();
+        if p6.is_empty() {
+            let _ = hidden_cmd("netsh")
+                .args([
+                    "interface",
+                    "ipv6",
+                    "set",
+                    "dnsservers",
+                    &format!("name={}", adapter),
+                    "source=dhcp",
+                ])
+                .output();
+        } else {
+            let r1 = hidden_cmd("netsh")
+                .args([
+                    "interface",
+                    "ipv6",
+                    "set",
+                    "dnsservers",
+                    &format!("name={}", adapter),
+                    "static",
+                    p6,
+                    "primary",
+                    "validate=no",
+                ])
+                .output()?;
+            if !r1.status.success() {
+                let d = decode_cmd_output(&r1.stderr);
+                return Err(anyhow!(
+                    "{}",
+                    rws_core::t_cur_owned(
+                        format!("设置 IPv6 首选 DNS 失败：{}", d.trim()),
+                        format!("設定 IPv6 慣用 DNS 失敗：{}", d.trim()),
+                        format!("Failed to set IPv6 primary DNS: {}", d.trim()),
+                    )
+                ));
+            }
+            apply_doh_rule(p6, cfg.ipv6_doh_primary);
+            if !s6.is_empty() {
+                let _ = hidden_cmd("netsh")
+                    .args([
+                        "interface",
+                        "ipv6",
+                        "add",
+                        "dnsservers",
+                        &format!("name={}", adapter),
+                        s6,
+                        "index=2",
+                        "validate=no",
+                    ])
+                    .output();
+                apply_doh_rule(s6, cfg.ipv6_doh_secondary);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn apply_adapter_ip_config(adapter: &str, cfg: &AdapterIpEditConfig) -> Result<()> {
+    if !cfg.manual {
+        set_adapter_dhcp_ipv4(adapter)?;
+        let _ = hidden_cmd("netsh")
+            .args([
+                "interface",
+                "ip",
+                "set",
+                "dns",
+                &format!("name={}", adapter),
+                "source=dhcp",
+            ])
+            .output();
+        let _ = hidden_cmd("netsh")
+            .args([
+                "interface",
+                "ipv6",
+                "set",
+                "interface",
+                &format!("interface={}", adapter),
+                "routerdiscovery=enabled",
+            ])
+            .output();
+        let _ = hidden_cmd("netsh")
+            .args([
+                "interface",
+                "ipv6",
+                "set",
+                "dnsservers",
+                &format!("name={}", adapter),
+                "source=dhcp",
+            ])
+            .output();
+        return Ok(());
+    }
+
+    if cfg.ipv4_enabled {
+        let ip = cfg.ipv4_addr.trim();
+        let mask = if cfg.ipv4_mask.trim().is_empty() {
+            "255.255.255.0"
+        } else {
+            cfg.ipv4_mask.trim()
+        };
+        if !ip.is_empty() {
+            set_adapter_static_ipv4(adapter, ip, mask, &cfg.ipv4_gateway)?;
+        }
+    }
+
+    if cfg.ipv6_enabled {
+        let ip6 = cfg.ipv6_addr.trim();
+        if !ip6.is_empty() {
+            let prefix: u8 = cfg.ipv6_prefix_len.trim().parse().unwrap_or(64).clamp(1, 128);
+            let r6 = hidden_cmd("netsh")
+                .args([
+                    "interface",
+                    "ipv6",
+                    "set",
+                    "address",
+                    &format!("interface={}", adapter),
+                    &format!("address={}/{}", ip6, prefix),
+                ])
+                .output()?;
+            if !r6.status.success() {
+                let d = decode_cmd_output(&r6.stderr);
+                return Err(anyhow!(
+                    "{}",
+                    rws_core::t_cur_owned(
+                        format!("设置静态 IPv6 失败：{}", d.trim()),
+                        format!("設定靜態 IPv6 失敗：{}", d.trim()),
+                        format!("Failed to set static IPv6: {}", d.trim()),
+                    )
+                ));
+            }
+            let gw6 = cfg.ipv6_gateway.trim();
+            if !gw6.is_empty() {
+                let _ = hidden_cmd("netsh")
+                    .args([
+                        "interface",
+                        "ipv6",
+                        "add",
+                        "route",
+                        "::/0",
+                        &format!("interface={}", adapter),
+                        &format!("nexthop={}", gw6),
+                    ])
+                    .output();
+            }
+        }
+    }
+
+    let dns_cfg = AdapterDnsEditConfig {
+        manual: true,
+        ipv4_enabled: cfg.ipv4_enabled && !cfg.ipv4_dns_primary.trim().is_empty(),
+        ipv4_dns_primary: cfg.ipv4_dns_primary.clone(),
+        ipv4_dns_secondary: cfg.ipv4_dns_secondary.clone(),
+        ipv4_doh_primary: cfg.ipv4_doh_primary,
+        ipv4_doh_secondary: cfg.ipv4_doh_secondary,
+        ipv6_enabled: cfg.ipv6_enabled && !cfg.ipv6_dns_primary.trim().is_empty(),
+        ipv6_dns_primary: cfg.ipv6_dns_primary.clone(),
+        ipv6_dns_secondary: cfg.ipv6_dns_secondary.clone(),
+        ipv6_doh_primary: cfg.ipv6_doh_primary,
+        ipv6_doh_secondary: cfg.ipv6_doh_secondary,
+    };
+    if dns_cfg.ipv4_enabled || dns_cfg.ipv6_enabled {
+        apply_adapter_dns_config(adapter, &dns_cfg)?;
+    }
+    Ok(())
+}
+
 pub fn set_metered_connection(enabled: bool) -> Result<()> {
     let val = if enabled { 2 } else { 1 };
     write_dword(Hive::Hklm, MEDIA_COST_KEY, "WiFi", val)?;

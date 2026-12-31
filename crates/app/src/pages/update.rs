@@ -198,6 +198,93 @@ pub fn render(
         kc
     };
 
+    let scan_banner = app.wu_scan_progress.as_ref().map(|(step, pct)| {
+        progress_banner(
+            tr(lang, "正在检查 Windows 更新", "正在檢查 Windows Update", "Checking for Windows Updates"),
+            step.clone(),
+            *pct,
+            cx,
+        )
+    });
+
+    let scan_result_card = app.wu_scan_result.as_ref().map(|res| {
+        if let Some(err) = res.error.as_ref() {
+            card(cx)
+                .mb_3()
+                .child(setting_row(
+                    tr(lang, "检查更新未能完成", "檢查更新未能完成", "Could not complete update scan"),
+                    err.clone(),
+                    status_pill(tr(lang, "异常", "異常", "Error"), false, cx),
+                    true,
+                    cx,
+                ))
+        } else if res.updates.is_empty() {
+            card(cx)
+                .mb_3()
+                .child(setting_row(
+                    tr(lang, "你使用的是最新版本", "您使用的是最新版本", "You're up to date"),
+                    tr_owned(
+                        lang,
+                        format!("上次检查时间：{} · 未发现待安装的系统更新", res.checked_at),
+                        format!("上次檢查時間：{} · 未發現待安裝的系統更新", res.checked_at),
+                        format!("Last checked: {} · No pending Windows updates found", res.checked_at),
+                    ),
+                    status_pill(tr(lang, "已是最新", "已是最新", "Up to date"), true, cx),
+                    true,
+                    cx,
+                ))
+        } else {
+            let mut rc = card(cx).mb_3().child(setting_row(
+                tr_owned(
+                    lang,
+                    format!("发现 {} 个可用更新", res.updates.len()),
+                    format!("發現 {} 個可用更新", res.updates.len()),
+                    format!("{} update(s) available", res.updates.len()),
+                ),
+                tr_owned(
+                    lang,
+                    format!("检查时间：{} · 点击右侧立即启动 Windows 后台下载与安装", res.checked_at),
+                    format!("檢查時間：{} · 點擊右側立即啟動 Windows 背景下載與安裝", res.checked_at),
+                    format!("Checked at {} · Click to start downloading and installing updates", res.checked_at),
+                ),
+                primary_action_button(
+                    "wu-download-pending",
+                    tr(lang, "下载并安装", "下載並安裝", "Download & Install"),
+                    Some(IconName::Download),
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        match native_pages::trigger_native_update_scan() {
+                            Ok(m) => this.toast_ok(m, cx),
+                            Err(e) => this.toast_err(format!("{}", e), cx),
+                        }
+                    }),
+                ),
+                false,
+                cx,
+            ));
+            let plen = res.updates.len();
+            for (i, pu) in res.updates.iter().enumerate() {
+                let desc = if pu.size_mb > 0.0 {
+                    format!("{:.1} MB", pu.size_mb)
+                } else {
+                    tr(lang, "系统更新包", "系統更新套件", "Windows Update package").to_string()
+                };
+                rc = rc.child(setting_row(
+                    pu.title.clone(),
+                    desc,
+                    status_pill(
+                        tr(lang, "可下载", "可下載", "Available"),
+                        false,
+                        cx,
+                    ),
+                    i + 1 == plen,
+                    cx,
+                ));
+            }
+            rc
+        }
+    });
+
     v_flex()
         .w_full()
         .child(page_header(
@@ -206,50 +293,23 @@ pub fn render(
             Some(
                 primary_action_button(
                     "wu-check",
-                    tr(lang, "检查更新", "檢查更新", "Check for Updates"),
+                    if app.wu_scan_progress.is_some() {
+                        tr(lang, "正在检查...", "正在檢查...", "Checking...")
+                    } else {
+                        tr(lang, "检查更新", "檢查更新", "Check for Updates")
+                    },
                     Some(IconName::RefreshCw),
                     cx,
                     cx.listener(|this, _, _, cx| {
-                        let l = this.lang();
-                        if this.windows_update.permanently_disabled {
-                            this.toast_err(
-                                tr(
-                                    l,
-                                    "Windows 更新当前处于永久禁用状态，请先点击下方「一键恢复更新」",
-                                    "Windows Update 目前處於永久停用狀態，請先點擊下方「一鍵還原更新」",
-                                    "Windows Update is permanently disabled; click Restore Updates first",
-                                ),
-                                cx,
-                            );
-                            return;
-                        }
-                        match native_pages::trigger_native_update_scan() {
-                            Ok(msg) => {
-                                this.update_hist_loaded = false;
-                                this.update_hist_loading = true;
-                                this.toast_ok(msg, cx);
-                                cx.spawn(async move |this, cx| {
-                                    let hist = cx
-                                        .background_executor()
-                                        .spawn(async { native_pages::query_update_history() })
-                                        .await;
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.update_history = hist;
-                                        this.update_hist_loaded = true;
-                                        this.update_hist_loading = false;
-                                        cx.notify();
-                                    });
-                                })
-                                .detach();
-                            }
-                            Err(e) => this.toast_err(format!("{}", e), cx),
-                        }
+                        this.start_windows_update_scan(cx);
                     }),
                 )
                 .into_any_element(),
             ),
             cx,
         ))
+        .when_some(scan_banner, |el, b| el.child(b))
+        .when_some(scan_result_card, |el, c| el.child(c))
         .when_some(kb_banner, |el, b| el.child(b))
         .child(section_title(tr(lang, "更新状态与控制", "更新狀態與控制", "Update Status & Control"), cx))
         .child(

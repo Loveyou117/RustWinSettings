@@ -2,10 +2,11 @@ use crate::app::{AppSettingsTab, PersonalizationTab, SettingsApp};
 use crate::ui::{
     DROPDOWN_W, INPUT_W, card, color_swatch, dropdown_trigger, loading_box, page_header,
     primary_action_button, section_title, section_title_inline, segmented_options, setting_row,
-    status_pill, styled_input, subtle_action_button, switch_row, tab_strip,
+    styled_input, subtle_action_button, switch_row, tab_strip,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rws_core::{NavPage, tr, tr_owned, validate_image_path};
 use rws_win_api::{integration, native_pages, pers_apps_full, personalization};
@@ -661,106 +662,329 @@ fn render_colors(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
 fn render_themes(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
     let lang = app.lang();
     let is_dark = app.personalization.apps_dark_mode && app.personalization.system_dark_mode;
-    let os_ver = if app.win_caps.is_win11 {
-        "Windows 11"
+    let wp_summary = if app.pers_extras.desktop_spotlight {
+        tr(lang, "Windows 聚焦", "Windows 焦點", "Windows Spotlight").to_string()
+    } else if app.integration.current_wallpaper.is_empty() {
+        tr(lang, "纯色背景", "純色背景", "Solid color").to_string()
     } else {
-        "Windows 10"
+        std::path::Path::new(&app.integration.current_wallpaper)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&app.integration.current_wallpaper)
+            .to_string()
     };
+
+    let theme_cards = h_flex()
+        .w_full()
+        .gap_3()
+        .flex_wrap()
+        .children(app.windows_themes.iter().enumerate().map(|(i, th)| {
+            let th_clone = th.clone();
+            let (r, g, b) = th.accent_rgb;
+            let accent_c: Hsla = Rgba {
+                r: r as f32 / 255.0,
+                g: g as f32 / 255.0,
+                b: b as f32 / 255.0,
+                a: 1.0,
+            }
+            .into();
+            let mini_win_bg: Hsla = if th.apps_dark {
+                Rgba { r: 0.14, g: 0.15, b: 0.18, a: 0.94 }.into()
+            } else {
+                Rgba { r: 0.95, g: 0.96, b: 0.98, a: 0.94 }.into()
+            };
+            let bg_tint: Hsla = if th.system_dark {
+                Rgba {
+                    r: (r as f32 / 255.0) * 0.35 + 0.08,
+                    g: (g as f32 / 255.0) * 0.35 + 0.09,
+                    b: (b as f32 / 255.0) * 0.35 + 0.12,
+                    a: 1.0,
+                }
+                .into()
+            } else {
+                Rgba {
+                    r: (r as f32 / 255.0) * 0.25 + 0.72,
+                    g: (g as f32 / 255.0) * 0.25 + 0.74,
+                    b: (b as f32 / 255.0) * 0.25 + 0.78,
+                    a: 1.0,
+                }
+                .into()
+            };
+            let wp_exists = !th.wallpaper_path.is_empty()
+                && std::path::Path::new(&th.wallpaper_path).exists();
+            let wp_pb = std::path::PathBuf::from(&th.wallpaper_path);
+
+            v_flex()
+                .id(SharedString::from(format!("win-theme-card-{}", i)))
+                .w(px(154.0))
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().group_box)
+                .overflow_hidden()
+                .cursor_pointer()
+                .hover(|h| h.border_color(cx.theme().primary))
+                .capture_any_mouse_down(cx.listener(
+                    move |this, ev: &MouseDownEvent, window, cx| {
+                        if ev.button != MouseButton::Left {
+                            return;
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        let th_bg = th_clone.clone();
+                        let name_disp = th_clone.display_name.clone();
+                        this.personalization.apps_dark_mode = th_clone.apps_dark;
+                        this.personalization.system_dark_mode = th_clone.system_dark;
+                        this.integration.windows_accent_rgb = Some(th_clone.accent_rgb);
+                        if !th_clone.wallpaper_path.is_empty() {
+                            this.integration.current_wallpaper = th_clone.wallpaper_path.clone();
+                        }
+                        this.apply_theme_only(window, cx);
+                        cx.spawn(async move |this, cx| {
+                            let res = cx
+                                .background_executor()
+                                .spawn(async move { pers_apps_full::apply_windows_theme(&th_bg) })
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                let l = this.lang();
+                                match res {
+                                    Ok(()) => this.toast_ok(
+                                        tr_owned(
+                                            l,
+                                            format!("已切换 Windows 主题「{}」", name_disp),
+                                            format!("已切換 Windows 佈景主題「{}」", name_disp),
+                                            format!("Applied Windows theme \"{}\"", name_disp),
+                                        ),
+                                        cx,
+                                    ),
+                                    Err(e) => this.toast_err(format!("{}", e), cx),
+                                }
+                            });
+                        })
+                        .detach();
+                    },
+                ))
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(88.0))
+                        .bg(bg_tint)
+                        .overflow_hidden()
+                        .when(wp_exists, |d| {
+                            d.child(
+                                img(wp_pb)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                        })
+                        .child(
+                            // Mini Fluent preview window in bottom-right corner just like Windows 11!
+                            div()
+                                .absolute()
+                                .right_2()
+                                .bottom_2()
+                                .w(px(52.0))
+                                .h(px(36.0))
+                                .rounded(px(6.0))
+                                .bg(mini_win_bg)
+                                .border_1()
+                                .border_color(gpui_kit::white().opacity(0.22))
+                                .flex()
+                                .items_end()
+                                .justify_center()
+                                .pb_1p5()
+                                .child(
+                                    div()
+                                        .w(px(26.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(accent_c),
+                                ),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .px_2p5()
+                        .py_2()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .truncate()
+                                .child(th.display_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(if th.apps_dark {
+                                    tr(lang, "深色", "深色", "Dark")
+                                } else {
+                                    tr(lang, "浅色", "淺色", "Light")
+                                }),
+                        ),
+                )
+        }));
+
     v_flex()
         .w_full()
         .child(section_title(
-            tr(lang, "Windows 快捷主题预设", "Windows 快速佈景主題預設", "Windows quick theme presets"),
+            tr(lang, "当前主题概览", "目前佈景主題概覽", "Current theme overview"),
             cx,
         ))
         .child(
             card(cx)
                 .child(setting_row(
+                    tr(lang, "背景与颜色状态", "背景與色彩狀態", "Background & Color"),
                     tr_owned(
                         lang,
-                        format!("{} 浅色主题", os_ver),
-                        format!("{} 淺色主題", os_ver),
-                        format!("{} Light Theme", os_ver),
+                        format!(
+                            "背景：{} · 颜色：{} · 声音：{}",
+                            wp_summary,
+                            if is_dark { "深色" } else { "浅色" },
+                            app.sound_extras.sound_scheme
+                        ),
+                        format!(
+                            "背景：{} · 色彩：{} · 音效：{}",
+                            wp_summary,
+                            if is_dark { "深色" } else { "淺色" },
+                            app.sound_extras.sound_scheme
+                        ),
+                        format!(
+                            "Background: {} · Mode: {} · Sound: {}",
+                            wp_summary,
+                            if is_dark { "Dark" } else { "Light" },
+                            app.sound_extras.sound_scheme
+                        ),
                     ),
-                    tr(
-                        lang,
-                        "切换系统与应用程序为明亮浅色外观并开启透明效果",
-                        "切換系統與應用程式為明亮淺色外觀並開啟透明效果",
-                        "Switch Windows and apps to light mode with transparency enabled",
-                    ),
-                    if !is_dark {
-                        status_pill(tr(lang, "当前主题", "目前主題", "Active"), true, cx).into_any_element()
-                    } else {
-                        subtle_action_button(
-                            "theme-win-light",
-                            tr(lang, "应用浅色", "套用淺色", "Apply Light"),
-                            Some(IconName::Sun),
+                    h_flex()
+                        .gap_2()
+                        .child(subtle_action_button(
+                            "theme-go-bg",
+                            tr(lang, "背景", "背景", "Background"),
+                            None,
                             cx,
-                            cx.listener(|this, _, window, cx| {
-                                this.toggle_ui_and_windows_dark(false, window, cx);
-                                this.personalization.transparency_enabled = true;
-                                cx.background_executor()
-                                    .spawn(async {
-                                        let _ = personalization::set_transparency(true);
-                                    })
-                                    .detach();
+                            cx.listener(|this, _, _, cx| {
+                                this.personalization_tab = PersonalizationTab::Background;
+                                cx.notify();
                             }),
-                        )
-                        .into_any_element()
-                    },
+                        ))
+                        .child(subtle_action_button(
+                            "theme-go-col",
+                            tr(lang, "颜色", "色彩", "Colors"),
+                            None,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.personalization_tab = PersonalizationTab::Colors;
+                                cx.notify();
+                            }),
+                        )),
                     false,
                     cx,
                 ))
                 .child(setting_row(
+                    tr(lang, "鼠标光标方案", "滑鼠游標配置", "Mouse cursor scheme"),
                     tr_owned(
                         lang,
-                        format!("{} 深色主题", os_ver),
-                        format!("{} 深色主題", os_ver),
-                        format!("{} Dark Theme", os_ver),
+                        format!("当前光标方案：{}（支持系统内置与第三方自定义光标）", app.active_cursor_scheme),
+                        format!("目前游標配置：{}（支援系統內建與第三方自訂游標）", app.active_cursor_scheme),
+                        format!("Active cursor scheme: {} (built-in & custom schemes)", app.active_cursor_scheme),
                     ),
-                    tr(
-                        lang,
-                        "切换系统与应用程序为护眼深色外观并开启透明效果",
-                        "切換系統與應用程式為護眼深色外觀並開啟透明效果",
-                        "Switch Windows and apps to dark mode with transparency enabled",
+                    dropdown_trigger(
+                        "theme-cursor-dd",
+                        app.active_cursor_scheme.clone(),
+                        DROPDOWN_W,
+                        cx,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_cursor_scheme_picker(window, cx);
+                        }),
                     ),
-                    if is_dark {
-                        status_pill(tr(lang, "当前主题", "目前主題", "Active"), true, cx).into_any_element()
-                    } else {
-                        subtle_action_button(
-                            "theme-win-dark",
-                            tr(lang, "应用深色", "套用深色", "Apply Dark"),
-                            Some(IconName::Moon),
-                            cx,
-                            cx.listener(|this, _, window, cx| {
-                                this.toggle_ui_and_windows_dark(true, window, cx);
-                                this.personalization.transparency_enabled = true;
-                                cx.background_executor()
-                                    .spawn(async {
-                                        let _ = personalization::set_transparency(true);
-                                    })
-                                    .detach();
-                            }),
-                        )
-                        .into_any_element()
-                    },
                     false,
                     cx,
                 ))
                 .child(setting_row(
-                    tr(lang, "当前壁纸与声音配置", "目前桌布與音效設定", "Current background & sound"),
-                    if app.integration.current_wallpaper.is_empty() {
-                        tr(lang, "纯色背景", "純色背景", "Solid color").into()
-                    } else {
-                        app.integration.current_wallpaper.clone()
-                    },
+                    tr(lang, "保存当前主题", "儲存目前佈景主題", "Save current theme"),
+                    tr(
+                        lang,
+                        "将当前壁纸、深浅色与强调色组合保存为新的 Windows 主题文件",
+                        "將目前桌布、深淺色與強調色組合儲存為新的 Windows 佈景主題檔案",
+                        "Save your current wallpaper, color mode, and accent as a .theme file",
+                    ),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(styled_input(&app.save_theme_name_input, Some(180.0), None, false, cx))
+                        .child(primary_action_button(
+                            "theme-save-cur",
+                            tr(lang, "保存", "儲存", "Save"),
+                            Some(IconName::Save),
+                            cx,
+                            cx.listener(|this, _, window, cx| {
+                                let nm = this.save_theme_name_input.read(cx).value().to_string();
+                                let l = this.lang();
+                                match pers_apps_full::save_current_theme(&nm) {
+                                    Ok(_) => {
+                                        this.windows_themes = pers_apps_full::query_windows_themes();
+                                        this.save_theme_name_input
+                                            .update(cx, |i, cx| i.set_value("", window, cx));
+                                        this.toast_ok(
+                                            tr_owned(
+                                                l,
+                                                format!("已保存主题「{}」", nm.trim()),
+                                                format!("已儲存佈景主題「{}」", nm.trim()),
+                                                format!("Saved theme \"{}\"", nm.trim()),
+                                            ),
+                                            cx,
+                                        );
+                                    }
+                                    Err(e) => this.toast_err(format!("{}", e), cx),
+                                }
+                            }),
+                        )),
+                    true,
+                    cx,
+                )),
+        )
+        .child(section_title(
+            tr(lang, "Windows 内置与自定义主题", "Windows 內建與自訂佈景主題", "Windows & Custom Themes"),
+            cx,
+        ))
+        .child(theme_cards)
+        .child(section_title(
+            tr(lang, "相关设置", "相關設定", "Related settings"),
+            cx,
+        ))
+        .child(
+            card(cx)
+                .child(setting_row(
+                    tr(lang, "桌面图标设置", "桌面圖示設定", "Desktop icon settings"),
+                    tr(lang, "管理「此电脑」「回收站」「控制面板」等桌面系统图标显示", "管理「本機」「資源回收筒」「控制台」等桌面系統圖示", "Show or hide This PC, Recycle Bin, Control Panel on desktop"),
                     subtle_action_button(
-                        "theme-go-bg",
-                        tr(lang, "更改背景", "變更背景", "Change background"),
+                        "theme-go-dicons",
+                        tr(lang, "前往配置", "前往設定", "Configure"),
                         None,
                         cx,
                         cx.listener(|this, _, _, cx| {
-                            this.personalization_tab = PersonalizationTab::Background;
+                            this.personalization_tab = PersonalizationTab::Taskbar;
                             cx.notify();
+                        }),
+                    ),
+                    false,
+                    cx,
+                ))
+                .child(setting_row(
+                    tr(lang, "对比度主题与辅助颜色", "對比度佈景主題與輔助色彩", "Contrast themes"),
+                    tr(lang, "前往辅助功能配置高对比度与颜色滤镜", "前往協助工具設定高對比與色彩濾鏡", "Open Accessibility for high contrast and color filters"),
+                    subtle_action_button(
+                        "theme-go-contrast",
+                        tr(lang, "前往辅助功能", "前往協助工具", "Accessibility"),
+                        None,
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            this.navigate(NavPage::Accessibility, cx);
                         }),
                     ),
                     true,

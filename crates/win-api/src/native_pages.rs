@@ -140,7 +140,8 @@ pub fn query_default_associations() -> Vec<(&'static str, String)> {
         .iter()
         .map(|&(label, key)| {
             let prog = read_string(Hive::Hkcu, key, "ProgId").unwrap_or_else(|| "系统默认".into());
-            (label, prog)
+            let friendly = crate::pers_apps_full::resolve_friendly_prog_id(&prog);
+            (label, friendly)
         })
         .collect()
 }
@@ -694,6 +695,79 @@ pub fn query_update_history() -> Vec<UpdateHistoryItem> {
         }
     }
     items
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingWindowsUpdate {
+    pub title: String,
+    pub size_mb: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct WuScanResult {
+    pub checked_at: String,
+    pub updates: Vec<PendingWindowsUpdate>,
+    pub error: Option<String>,
+}
+
+/// Scans for available Windows updates via WUA COM (`Microsoft.Update.Session`) and triggers `UsoClient`.
+pub fn scan_pending_windows_updates() -> WuScanResult {
+    let _ = hidden_cmd("UsoClient").arg("StartInteractiveScan").spawn();
+    let now = chrono::Local::now().format("%H:%M:%S").to_string();
+    let out = hidden_cmd("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; try { $s=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $r=$s.Search('IsInstalled=0 and IsHidden=0'); foreach($u in $r.Updates){ $mb=[Math]::Round(($u.MaxDownloadSize/1MB),1); Write-Output ($u.Title + '|' + $mb) } } catch { Write-Error $_.Exception.Message; exit 1 }",
+        ])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let text = decode_cmd_output(&o.stdout);
+            let mut updates = Vec::new();
+            for line in text.lines() {
+                if let Some((title, mb_s)) = line.split_once('|') {
+                    let t = title.trim();
+                    if !t.is_empty() {
+                        updates.push(PendingWindowsUpdate {
+                            title: t.to_string(),
+                            size_mb: mb_s.trim().parse().unwrap_or(0.0),
+                        });
+                    }
+                }
+            }
+            WuScanResult {
+                checked_at: now,
+                updates,
+                error: None,
+            }
+        }
+        Ok(o) => {
+            let err = decode_cmd_output(&o.stderr).trim().to_string();
+            WuScanResult {
+                checked_at: now,
+                updates: Vec::new(),
+                error: Some(if err.is_empty() {
+                    rws_core::t_cur(
+                        "检查更新超时或 Windows Update 服务暂不可用",
+                        "檢查更新逾時或 Windows Update 服務暫不可用",
+                        "Update check timed out or Windows Update service unavailable",
+                    )
+                    .into()
+                } else {
+                    err
+                }),
+            }
+        }
+        Err(e) => WuScanResult {
+            checked_at: now,
+            updates: Vec::new(),
+            error: Some(e.to_string()),
+        },
+    }
 }
 
 pub fn trigger_native_update_scan() -> Result<String> {

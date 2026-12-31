@@ -5,12 +5,13 @@ use crate::reg::{
 use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use windows::Win32::Devices::Display::{
-    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_HEADER,
-    DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, DISPLAYCONFIG_DEVICE_INFO_TYPE,
-    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DisplayConfigGetDeviceInfo,
-    DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS,
-    QueryDisplayConfig, SDC_APPLY, SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_EXTERNAL,
-    SDC_TOPOLOGY_INTERNAL, SetDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
+    DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
+    GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig, SDC_APPLY,
+    SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_EXTERNAL, SDC_TOPOLOGY_INTERNAL,
+    SetDisplayConfig,
 };
 use windows::Win32::Graphics::Gdi::{
     CDS_NORESET, CDS_SET_PRIMARY, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW,
@@ -110,14 +111,40 @@ fn active_display_paths() -> Vec<DISPLAYCONFIG_PATH_INFO> {
     }
 }
 
-pub fn query_display_advanced(primary_device: &str) -> DisplayAdvancedState {
+fn path_for_device(device_name: &str) -> Option<DISPLAYCONFIG_PATH_INFO> {
+    let paths = active_display_paths();
+    if device_name.is_empty() {
+        return paths.into_iter().next();
+    }
+    for p in &paths {
+        unsafe {
+            let mut src_name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: p.sourceInfo.adapterId,
+                    id: p.sourceInfo.id,
+                },
+                viewGdiDeviceName: [0u16; 32],
+            };
+            if DisplayConfigGetDeviceInfo(&mut src_name.header as *mut _) == 0 {
+                let gdi = crate::reg::from_wide_slice(&src_name.viewGdiDeviceName);
+                if gdi.eq_ignore_ascii_case(device_name) {
+                    return Some(*p);
+                }
+            }
+        }
+    }
+    paths.into_iter().next()
+}
+
+pub fn query_display_advanced(device_name: &str) -> DisplayAdvancedState {
     let mut dpi_percent = 100u32;
     let mut available_dpi = vec![100, 125, 150, 175, 200, 225, 250];
     let mut hdr_supported = false;
     let mut hdr_enabled = false;
 
-    let paths = active_display_paths();
-    if let Some(p) = paths.first() {
+    if let Some(p) = path_for_device(device_name) {
         unsafe {
             let mut get_dpi = DisplayConfigSourceDpiScaleGet {
                 header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
@@ -181,7 +208,7 @@ pub fn query_display_advanced(primary_device: &str) -> DisplayAdvancedState {
         }
     }
 
-    let orientation = query_display_orientation(primary_device);
+    let orientation = query_display_orientation(device_name);
     DisplayAdvancedState {
         dpi_percent,
         available_dpi,
@@ -192,12 +219,15 @@ pub fn query_display_advanced(primary_device: &str) -> DisplayAdvancedState {
 }
 
 pub fn set_dpi_scale_percent(target_percent: u32) -> Result<()> {
+    set_dpi_scale_percent_for("", target_percent)
+}
+
+pub fn set_dpi_scale_percent_for(device_name: &str, target_percent: u32) -> Result<()> {
     let target_idx = DPI_STEPS
         .iter()
         .position(|&v| v == target_percent)
         .ok_or_else(|| anyhow!("{}", rws_core::t_cur("不支持该缩放比例", "不支援此縮放比例", "Unsupported DPI scale")))?;
-    let paths = active_display_paths();
-    let p = paths.first().ok_or_else(|| {
+    let p = path_for_device(device_name).ok_or_else(|| {
         anyhow!("{}", rws_core::t_cur("未找到活动显示器", "找不到使用中的顯示器", "No active display found"))
     })?;
     unsafe {
@@ -385,8 +415,11 @@ pub fn set_primary_display(target_device: &str, all_devices: &[String]) -> Resul
 }
 
 pub fn set_hdr_enabled(enabled: bool) -> Result<()> {
-    let paths = active_display_paths();
-    let p = paths.first().ok_or_else(|| {
+    set_hdr_enabled_for("", enabled)
+}
+
+pub fn set_hdr_enabled_for(device_name: &str, enabled: bool) -> Result<()> {
+    let p = path_for_device(device_name).ok_or_else(|| {
         anyhow!("{}", rws_core::t_cur("未找到活动显示器", "找不到使用中的顯示器", "No active display found"))
     })?;
     unsafe {
@@ -413,6 +446,218 @@ pub fn set_hdr_enabled(enabled: bool) -> Result<()> {
             ))
         }
     }
+}
+
+/// Applies custom multi-monitor `(device_name, pos_x, pos_y)` positions atomically.
+pub fn apply_display_layout(positions: &[(String, i32, i32)]) -> Result<()> {
+    if positions.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        for (dev, x, y) in positions {
+            let dw = to_wide(dev);
+            let mut dm = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            if EnumDisplaySettingsExW(
+                PCWSTR(dw.as_ptr()),
+                ENUM_CURRENT_SETTINGS,
+                &mut dm,
+                Default::default(),
+            )
+            .as_bool()
+            {
+                dm.Anonymous1.Anonymous2.dmPosition.x = *x;
+                dm.Anonymous1.Anonymous2.dmPosition.y = *y;
+                dm.dmFields |= DM_POSITION;
+                let _ = ChangeDisplaySettingsExW(
+                    PCWSTR(dw.as_ptr()),
+                    Some(&mut dm),
+                    None,
+                    CDS_UPDATEREGISTRY | CDS_NORESET,
+                    None,
+                );
+            }
+        }
+        let res = ChangeDisplaySettingsExW(None, None, None, Default::default(), None);
+        if res == DISP_CHANGE_SUCCESSFUL {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "{}",
+                rws_core::t_cur_owned(
+                    format!("应用多显示器排列失败（错误码 {:?}）", res),
+                    format!("套用多顯示器排列失敗（錯誤碼 {:?}）", res),
+                    format!("Failed to apply display arrangement ({:?})", res),
+                )
+            ))
+        }
+    }
+}
+
+/// Detaches a secondary display from the desktop.
+pub fn disconnect_display(device_name: &str) -> Result<()> {
+    let dw = to_wide(device_name);
+    let mut dm = DEVMODEW {
+        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+        dmFields: DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT,
+        dmPelsWidth: 0,
+        dmPelsHeight: 0,
+        ..Default::default()
+    };
+    let res = unsafe {
+        ChangeDisplaySettingsExW(
+            PCWSTR(dw.as_ptr()),
+            Some(&mut dm),
+            None,
+            CDS_UPDATEREGISTRY,
+            None,
+        )
+    };
+    if res == DISP_CHANGE_SUCCESSFUL {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "断开该显示器失败（无法断开唯一的主显示器）",
+                "中斷此顯示器失敗（無法中斷唯一的主顯示器）",
+                "Failed to disconnect display (cannot detach sole primary display)",
+            )
+        ))
+    }
+}
+
+/// Briefly shows large Windows-style monitor number overlays (`1`, `2`, `3`) on each physical screen.
+pub fn identify_displays(displays: &[crate::DisplayInfo]) {
+    let items: Vec<(usize, i32, i32, u32, u32)> = displays
+        .iter()
+        .map(|d| (d.display_index, d.pos_x, d.pos_y, d.width, d.height))
+        .collect();
+    std::thread::spawn(move || {
+        use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
+            FillRect, FW_BOLD, PAINTSTRUCT, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+            DT_CENTER, DT_SINGLELINE, DT_VCENTER,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
+            RegisterClassW, ShowWindow, TranslateMessage, UnregisterClassW, MSG, PM_REMOVE,
+            SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP,
+        };
+
+        unsafe extern "system" fn wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            unsafe {
+                if msg == WM_PAINT {
+                    let mut ps = PAINTSTRUCT::default();
+                    let hdc = BeginPaint(hwnd, &mut ps);
+                    let mut rc = RECT::default();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rc);
+                    let bg = CreateSolidBrush(COLORREF(0x0026201C));
+                    let _ = FillRect(hdc, &rc, bg);
+                    let _ = DeleteObject(bg.into());
+
+                    let mut title = [0u16; 16];
+                    let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(
+                        hwnd,
+                        &mut title,
+                    );
+                    let face = to_wide("Segoe UI");
+                    let font = CreateFontW(
+                        96,
+                        0,
+                        0,
+                        0,
+                        FW_BOLD.0 as i32,
+                        0,
+                        0,
+                        0,
+                        windows::Win32::Graphics::Gdi::FONT_CHARSET(0),
+                        windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
+                        windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
+                        windows::Win32::Graphics::Gdi::FONT_QUALITY(0),
+                        0,
+                        PCWSTR(face.as_ptr()),
+                    );
+                    let old = SelectObject(hdc, font.into());
+                    SetBkMode(hdc, TRANSPARENT);
+                    SetTextColor(hdc, COLORREF(0x00FFFFFF));
+                    let _ = DrawTextW(
+                        hdc,
+                        &mut title[..len as usize],
+                        &mut rc,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                    );
+                    SelectObject(hdc, old);
+                    let _ = DeleteObject(font.into());
+                    let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
+
+        let cls_name = to_wide("RwsIdentifyDisplayOverlay");
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinst.into(),
+                lpszClassName: PCWSTR(cls_name.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            let mut hwnds = Vec::new();
+            for (idx, x, y, _w, h) in items {
+                let txt = to_wide(&idx.to_string());
+                let box_w = 180;
+                let box_h = 140;
+                let ox = x + 48;
+                let oy = y + (h as i32).saturating_sub(box_h + 72);
+                if let Ok(hwnd) = CreateWindowExW(
+                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    PCWSTR(cls_name.as_ptr()),
+                    PCWSTR(txt.as_ptr()),
+                    WS_POPUP,
+                    ox,
+                    oy,
+                    box_w,
+                    box_h,
+                    None,
+                    None,
+                    Some(hinst.into()),
+                    None,
+                ) {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    hwnds.push(hwnd);
+                }
+            }
+
+            let start = std::time::Instant::now();
+            let mut msg = MSG::default();
+            while start.elapsed() < std::time::Duration::from_millis(2400) {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+
+            for hwnd in hwnds {
+                let _ = DestroyWindow(hwnd);
+            }
+            let _ = UnregisterClassW(PCWSTR(cls_name.as_ptr()), Some(hinst.into()));
+        }
+    });
 }
 
 // ============================================================================

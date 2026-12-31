@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "0.1.1"
+  #define MyAppVersion "0.1.2"
 #endif
 #ifndef MyAppOutputDir
   #define MyAppOutputDir "..\dist\v" + MyAppVersion
@@ -33,7 +33,7 @@ WizardStyle=modern
 MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=admin
 CloseApplications=yes
 CloseApplicationsFilter=*.exe
 ShowLanguageDialog=yes

@@ -98,11 +98,15 @@ pub struct SystemInfo {
 
 #[derive(Debug, Clone)]
 pub struct DisplayInfo {
+    pub display_index: usize,
     pub device_name: String,
     pub adapter_name: String,
+    pub pos_x: i32,
+    pub pos_y: i32,
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u32,
+    pub orientation: u32,
     pub is_primary: bool,
 }
 
@@ -241,12 +245,23 @@ pub fn query_displays() -> Vec<DisplayInfo> {
             .as_bool()
         };
         if has_mode {
+            let (pos_x, pos_y, orientation) = unsafe {
+                (
+                    mode.Anonymous1.Anonymous2.dmPosition.x,
+                    mode.Anonymous1.Anonymous2.dmPosition.y,
+                    mode.Anonymous1.Anonymous2.dmDisplayOrientation.0,
+                )
+            };
             displays.push(DisplayInfo {
+                display_index: displays.len() + 1,
                 device_name,
                 adapter_name,
+                pos_x,
+                pos_y,
                 width: mode.dmPelsWidth,
                 height: mode.dmPelsHeight,
                 refresh_hz: mode.dmDisplayFrequency,
+                orientation,
                 is_primary,
             });
         }

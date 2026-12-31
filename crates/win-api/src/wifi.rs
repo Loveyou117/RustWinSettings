@@ -12,6 +12,7 @@ pub struct WifiNetworkInfo {
     pub signal_quality: u32,
     pub connected: bool,
     pub secured: bool,
+    pub has_profile: bool,
 }
 
 pub fn query_wifi_networks() -> Vec<WifiNetworkInfo> {
@@ -53,11 +54,14 @@ pub fn query_wifi_networks() -> Vec<WifiNetworkInfo> {
                             continue;
                         }
                         let connected = (net.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
+                        // WLAN_AVAILABLE_NETWORK_HAS_PROFILE = 0x0000_0002
+                        let has_profile = (net.dwFlags & 0x2) != 0;
                         out.push(WifiNetworkInfo {
                             ssid,
                             signal_quality: net.wlanSignalQuality,
                             connected,
                             secured: net.bSecurityEnabled.as_bool(),
+                            has_profile,
                         });
                     }
                     WlanFreeMemory(net_list as *const _);

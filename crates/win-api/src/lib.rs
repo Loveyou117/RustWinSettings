@@ -35,11 +35,20 @@ pub use devices::{BluetoothDeviceInfo, DevicesState, MouseSettings};
 pub use devices_ext::{ScannedBluetoothDevice, TouchpadSettings};
 pub use display_ext::DisplayModeOption;
 pub use integration::IntegrationState;
-pub use native_pages::{ColorFilterState, GpuAppPref, MsixAppInfo, UpdateHistoryItem};
-pub use net_dev_full::{CameraScannerItem, DevicesExtrasState, NetworkExtrasState};
-pub use network::{AdapterInfo, DnsPreset, NetworkState};
+pub use native_pages::{
+    ColorFilterState, GpuAppPref, MsixAppInfo, PendingWindowsUpdate, UpdateHistoryItem,
+    WuScanResult,
+};
+pub use net_dev_full::{
+    AdapterDnsEditConfig, AdapterIpEditConfig, CameraScannerItem, DevicesExtrasState,
+    NetworkExtrasState,
+};
+pub use network::{AdapterInfo, DnsPreset, DohMode, NetworkState};
 pub use network_ext::VpnEntry;
-pub use pers_apps_full::{AppAliasItem, OptionalFeatureItem, PersonalizationExtrasState};
+pub use pers_apps_full::{
+    AppAliasItem, CursorSchemeItem, DefaultAppCandidate, OptionalFeatureItem,
+    PersonalizationExtrasState, WindowsThemeItem,
+};
 pub use personalization::PersonalizationState;
 pub use power_ext::{ActivationSummary, PowerTimeouts};
 pub use privacy_update::{ConsentPermission, PrivacySecurityState, WindowsUpdateState};

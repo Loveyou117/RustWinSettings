@@ -18,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub struct SignInOptionsState {
     pub auto_logon_enabled: bool,
     pub hello_pin_configured: bool,
+    pub passwordless_hello_only: bool,
+    pub wakeup_require_signin: bool,
     pub work_school_joined: String,
     pub avatar_path: String,
 }
@@ -120,26 +122,64 @@ pub fn query_signin_options() -> SignInOptionsState {
     )
     .unwrap_or_default();
 
+    let passwordless_hello_only = read_dword(
+        Hive::Hklm,
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device",
+        "DevicePasswordLessBuildVersion",
+    )
+    .unwrap_or(0)
+        >= 2;
+
+    let wakeup_require_signin = read_string(
+        Hive::Hkcu,
+        r"Control Panel\Desktop",
+        "DelayLockInterval",
+    )
+    .is_some()
+        || read_string(Hive::Hkcu, r"Control Panel\Desktop", "ScreenSaverIsSecure")
+            .map(|v| v == "1")
+            .unwrap_or(true);
+
     SignInOptionsState {
         auto_logon_enabled,
         hello_pin_configured,
+        passwordless_hello_only,
+        wakeup_require_signin,
         work_school_joined,
         avatar_path,
     }
 }
 
-pub fn launch_netplwiz() -> Result<()> {
-    hidden_cmd("netplwiz.exe").spawn().map_err(|e| {
-        anyhow!(
-            "{}",
-            rws_core::t_cur_owned(
-                format!("打开高级用户账户控制失败：{}", e),
-                format!("開啟進階使用者帳戶控制失敗：{}", e),
-                format!("Failed to launch netplwiz: {}", e),
-            )
-        )
-    })?;
+pub fn set_passwordless_hello_only(enabled: bool) -> Result<()> {
+    write_dword(
+        Hive::Hklm,
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device",
+        "DevicePasswordLessBuildVersion",
+        if enabled { 2 } else { 0 },
+    )
+}
+
+pub fn set_wakeup_signin_required(required: bool) -> Result<()> {
+    let val = if required { "1" } else { "0" };
+    write_string(Hive::Hkcu, r"Control Panel\Desktop", "ScreenSaverIsSecure", val)?;
+    // Also update power scheme CONSOLELOCK (SUB_NONE / 0e796bdb-100d-47d6-a2d5-f7d2daa51f51)
+    let v_str = if required { "1" } else { "0" };
+    let _ = hidden_cmd("powercfg")
+        .args(["/SETACVALUEINDEX", "SCHEME_CURRENT", "SUB_NONE", "CONSOLELOCK", v_str])
+        .output();
+    let _ = hidden_cmd("powercfg")
+        .args(["/SETDCVALUEINDEX", "SCHEME_CURRENT", "SUB_NONE", "CONSOLELOCK", v_str])
+        .output();
+    let _ = hidden_cmd("powercfg").args(["/SETACTIVE", "SCHEME_CURRENT"]).output();
     Ok(())
+}
+
+pub fn launch_netplwiz() -> Result<()> {
+    if crate::reg::is_current_process_elevated() {
+        crate::reg::shell_execute_open("netplwiz.exe", None)
+    } else {
+        crate::reg::shell_execute_runas("netplwiz.exe", None)
+    }
 }
 
 // ============================================================================
@@ -424,6 +464,8 @@ pub struct A11yExtrasState {
     /// 0=White, 1=Black, 2=Inverted, 3=Custom color
     pub cursor_style: u32,
     pub cursor_color_rgb: (u8, u8, u8),
+    pub active_cursor_scheme: String,
+    pub is_custom_cursor_scheme: bool,
     /// 0=None, 1=Title bar, 2=Active window, 3=Entire screen
     pub audio_flash_mode: u32,
     pub live_captions_running: bool,
@@ -431,14 +473,17 @@ pub struct A11yExtrasState {
 }
 
 fn is_proc_running(image: &str) -> bool {
-    let out = hidden_cmd("tasklist")
-        .args(["/FI", &format!("IMAGENAME eq {}", image), "/NH"])
-        .output();
-    if let Ok(o) = out {
-        let s = decode_cmd_output(&o.stdout).to_lowercase();
-        return s.contains(&image.to_lowercase());
-    }
-    false
+    crate::reg::is_process_image_running(image)
+}
+
+/// Ultra-fast (< 1 ms) snapshot of `(magnifier, narrator, live_captions, voice_access)` running states.
+pub fn query_a11y_running_flags() -> (bool, bool, bool, bool) {
+    (
+        is_proc_running("Magnify.exe"),
+        is_proc_running("Narrator.exe"),
+        is_proc_running("LiveCaptions.exe"),
+        is_proc_running("VoiceAccess.exe"),
+    )
 }
 
 pub fn query_a11y_extras() -> A11yExtrasState {
@@ -482,11 +527,24 @@ pub fn query_a11y_extras() -> A11yExtrasState {
         }
     };
 
+    let active_cursor_scheme =
+        read_string(Hive::Hkcu, r"Control Panel\Cursors", "").unwrap_or_default();
+    let arrow_path =
+        read_string(Hive::Hkcu, r"Control Panel\Cursors", "Arrow").unwrap_or_default();
+    let is_custom_cursor_scheme =
+        crate::pers_apps_full::is_custom_cursor_active(&active_cursor_scheme, &arrow_path);
+
     A11yExtrasState {
         magnifier_running: is_proc_running("Magnify.exe"),
         narrator_running: is_proc_running("Narrator.exe"),
         cursor_style,
         cursor_color_rgb: (r, g, b),
+        active_cursor_scheme: if active_cursor_scheme.trim().is_empty() {
+            "Windows 默认".into()
+        } else {
+            active_cursor_scheme
+        },
+        is_custom_cursor_scheme,
         audio_flash_mode,
         live_captions_running: is_proc_running("LiveCaptions.exe"),
         voice_access_running: is_proc_running("VoiceAccess.exe"),
@@ -495,20 +553,17 @@ pub fn query_a11y_extras() -> A11yExtrasState {
 
 fn toggle_system_exe(exe: &str, enable: bool) -> Result<()> {
     if enable {
-        std::process::Command::new(exe).spawn().map_err(|e| {
-            anyhow!(
-                "{}",
-                rws_core::t_cur_owned(
-                    format!("启动 {} 失败：{}", exe, e),
-                    format!("啟動 {} 失敗：{}", exe, e),
-                    format!("Failed to launch {}: {}", exe, e),
-                )
-            )
-        })?;
+        // Use ShellExecuteW("open", ...) instead of CreateProcessW so UIAccess tools
+        // (Magnify.exe, Narrator.exe, VoiceAccess.exe, LiveCaptions.exe) launch cleanly without os error 740!
+        crate::reg::shell_execute_open(exe, None)
     } else {
-        let _ = hidden_cmd("taskkill").args(["/F", "/IM", exe]).output();
+        let _ = hidden_cmd("taskkill").args(["/IM", exe]).output();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if is_proc_running(exe) {
+            let _ = hidden_cmd("taskkill").args(["/F", "/IM", exe]).output();
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 pub fn set_magnifier_running(enable: bool) -> Result<()> {

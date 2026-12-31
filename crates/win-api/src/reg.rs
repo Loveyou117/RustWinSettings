@@ -1,15 +1,21 @@
 use anyhow::{Context, Result, anyhow};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, LPARAM, WPARAM};
-use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE,
-    KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_BINARY, REG_DWORD, REG_OPTION_NON_VOLATILE,
-    REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW,
-    RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, LPARAM, WPARAM};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS,
+    KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_BINARY, REG_DWORD,
+    REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW,
+    RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, SendMessageTimeoutW, WM_SETTINGCHANGE,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -26,6 +32,7 @@ pub fn from_wide_slice(buf: &[u16]) -> String {
 pub enum Hive {
     Hkcu,
     Hklm,
+    Hkcr,
 }
 
 impl Hive {
@@ -33,6 +40,7 @@ impl Hive {
         match self {
             Hive::Hkcu => HKEY_CURRENT_USER,
             Hive::Hklm => HKEY_LOCAL_MACHINE,
+            Hive::Hkcr => HKEY_CLASSES_ROOT,
         }
     }
 }
@@ -63,7 +71,13 @@ fn open_key_read(hive: Hive, subkey: &str) -> Result<Option<OwnedHKey>> {
         return Ok(None);
     }
     if status != ERROR_SUCCESS {
-        return Err(anyhow!("RegOpenKeyExW failed for {}: {:?}", subkey, status));
+        return Err(anyhow!(
+            "{}",
+            format_win_error(
+                rws_core::t_cur("读取系统设置", "讀取系統設定", "Read system setting"),
+                status.0,
+            )
+        ));
     }
     Ok(Some(OwnedHKey(hkey)))
 }
@@ -85,7 +99,13 @@ fn create_key_write(hive: Hive, subkey: &str) -> Result<OwnedHKey> {
         )
     };
     if status != ERROR_SUCCESS {
-        return Err(anyhow!("RegCreateKeyExW failed for {}: {:?}", subkey, status));
+        return Err(anyhow!(
+            "{}",
+            format_win_error(
+                rws_core::t_cur("修改系统设置", "修改系統設定", "Modify system setting"),
+                status.0,
+            )
+        ));
     }
     Ok(OwnedHKey(hkey))
 }
@@ -509,6 +529,110 @@ pub fn format_win_error(action: &str, code: u32) -> String {
 
 pub fn format_windows_err(action: &str, err: &windows::core::Error) -> String {
     format_win_error(action, err.code().0 as u32)
+}
+
+/// Returns true if the current process holds an elevated Administrator token.
+pub fn is_current_process_elevated() -> bool {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut elev = TOKEN_ELEVATION::default();
+        let mut ret_len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elev as *mut _ as *mut _),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret_len,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok && elev.TokenIsElevated != 0
+    }
+}
+
+/// Launches an executable/URI via `ShellExecuteW("open", ...)`.
+/// Unlike `Command::new` (`CreateProcessW`), this properly launches UIAccess executables
+/// such as `Magnify.exe`, `Narrator.exe`, `VoiceAccess.exe`, and `LiveCaptions.exe` without `os error 740`.
+pub fn shell_execute_open(target: &str, args: Option<&str>) -> Result<()> {
+    shell_execute_verb("open", target, args)
+}
+
+/// Launches an executable elevated via `ShellExecuteW("runas", ...)`.
+pub fn shell_execute_runas(target: &str, args: Option<&str>) -> Result<()> {
+    shell_execute_verb("runas", target, args)
+}
+
+fn shell_execute_verb(verb: &str, target: &str, args: Option<&str>) -> Result<()> {
+    let verb_w = to_wide(verb);
+    let target_w = to_wide(target);
+    let args_w = args.map(to_wide);
+    let hwnd = find_current_process_main_hwnd();
+    let res = unsafe {
+        ShellExecuteW(
+            Some(hwnd),
+            PCWSTR(verb_w.as_ptr()),
+            PCWSTR(target_w.as_ptr()),
+            args_w
+                .as_ref()
+                .map(|w| PCWSTR(w.as_ptr()))
+                .unwrap_or(PCWSTR::null()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = res.0 as isize;
+    if code <= 32 {
+        return Err(anyhow!(
+            "{}",
+            format_win_error(
+                &rws_core::t_cur_owned(
+                    format!("启动 {}", target),
+                    format!("啟動 {}", target),
+                    format!("Launch {}", target),
+                ),
+                code.max(0) as u32,
+            )
+        ));
+    }
+    Ok(())
+}
+
+/// Ultra-fast (< 1 ms) native Win32 process check via `CreateToolhelp32Snapshot`,
+/// avoiding spawning external `tasklist.exe` subprocesses.
+pub fn is_process_image_running(image_name: &str) -> bool {
+    let target = image_name.to_lowercase();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+                if name == target {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
 }
 
 #[link(name = "dwmapi")]

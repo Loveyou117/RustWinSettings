@@ -30,7 +30,7 @@ pub fn render(
             (AppsTab::Services, tr(lang, "系统服务", "系統服務", "Services")),
             (AppsTab::Defaults, tr(lang, "默认应用", "預設應用", "Defaults")),
             (AppsTab::OptionalFeatures, tr(lang, "可选功能", "選用功能", "Optional Features")),
-            (AppsTab::Aliases, tr(lang, "执行别名", "執行別名", "App Aliases")),
+            (AppsTab::Aliases, tr(lang, "命令行别名", "命令列別名", "App Aliases")),
         ],
         app.apps_tab,
         window,
@@ -632,9 +632,11 @@ pub fn render(
                 } else {
                     prog_id.clone()
                 };
+                let prog_for_modal = prog_loc.clone();
+                let lbl_for_modal = lbl_loc.to_string();
                 c = c.child(setting_row(
                     lbl_loc,
-                    tr(lang, "当前系统默认关联程序（点击「更改」可调用系统选择器）", "目前系統預設關聯程式（點擊「變更」可呼叫系統選擇器）", "Current default handler (click Change to pick a new app)"),
+                    tr(lang, "当前系统默认关联程序（点击「更改」弹出应用选择器）", "目前系統預設關聯程式（點擊「變更」彈出應用選擇器）", "Current default handler (click Change to pick an app)"),
                     h_flex()
                         .gap_2()
                         .items_center()
@@ -644,25 +646,13 @@ pub fn render(
                             tr(lang, "更改", "變更", "Change"),
                             None,
                             cx,
-                            cx.listener(move |_this, _, _, cx| {
-                                cx.spawn(async move |this, cx| {
-                                    let (res, assocs) = cx
-                                        .background_executor()
-                                        .spawn(async move {
-                                            let r = pers_apps_full::open_default_app_chooser(target_ext);
-                                            (r, native_pages::query_default_associations())
-                                        })
-                                        .await;
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.default_assocs = assocs;
-                                        if let Err(e) = res {
-                                            this.toast_err(format!("{}", e), cx);
-                                        } else {
-                                            cx.notify();
-                                        }
-                                    });
-                                })
-                                .detach();
+                            cx.listener(move |this, _, _, cx| {
+                                this.open_default_app_modal(
+                                    lbl_for_modal.clone(),
+                                    target_ext,
+                                    prog_for_modal.clone(),
+                                    cx,
+                                );
                             }),
                         )),
                     i + 1 == len,
@@ -675,21 +665,93 @@ pub fn render(
             if app.optional_features_loading || !app.optional_features_loaded {
                 loading_box(
                     tr(lang, "正在查询 Windows 可选功能", "正在查詢 Windows 選用功能", "Querying Windows Optional Features"),
-                    tr(lang, "读取 DISM 可选组件清单（OpenSSH、WMIC、RSAT 等）...", "正在讀取 DISM 選用元件清單（OpenSSH、WMIC、RSAT 等）...", "Reading DISM optional capabilities (OpenSSH, WMIC, RSAT...)"),
+                    tr(lang, "读取系统已安装与可添加的可选组件清单...", "正在讀取系統已安裝與可新增的選用元件清單...", "Reading installed and available Windows optional features..."),
                     cx,
                 )
             } else {
+                let ent_of = cx.entity().clone();
+                let fmode = app.opt_feat_filter;
                 let filtered: Vec<_> = app
                     .optional_features
                     .iter()
                     .filter(|f| {
-                        filter.is_empty()
+                        let pass_tab = match fmode {
+                            1 => f.installed,
+                            2 => !f.installed,
+                            _ => true,
+                        };
+                        let pass_q = filter.is_empty()
                             || f.display_name.to_lowercase().contains(&filter)
-                            || f.name.to_lowercase().contains(&filter)
+                            || f.name.to_lowercase().contains(&filter);
+                        pass_tab && pass_q
                     })
                     .cloned()
                     .collect();
-                let mut c = card(cx);
+                let installed_cnt = app.optional_features.iter().filter(|f| f.installed).count();
+                let avail_cnt = app.optional_features.len().saturating_sub(installed_cnt);
+                let mut c = card(cx).child(setting_row(
+                    tr_owned(
+                        lang,
+                        format!("Windows 可选功能（已安装 {} · 可添加 {}）", installed_cnt, avail_cnt),
+                        format!("Windows 選用功能（已安裝 {} · 可新增 {}）", installed_cnt, avail_cnt),
+                        format!("Windows Optional Features ({} installed · {} available)", installed_cnt, avail_cnt),
+                    ),
+                    tr(lang, "筛选并安装或卸载 OpenSSH、WMIC、无线显示器等系统可选组件", "篩選並安裝或解除安裝 OpenSSH、WMIC、無線顯示器等系統選用元件", "Filter, install, or uninstall optional Windows capabilities"),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(segmented_options(
+                            "optf-filter",
+                            &[
+                                ("0", tr(lang, "全部", "全部", "All")),
+                                ("1", tr(lang, "已安装", "已安裝", "Installed")),
+                                ("2", tr(lang, "可添加", "可新增", "Available")),
+                            ],
+                            match fmode {
+                                1 => "1",
+                                2 => "2",
+                                _ => "0",
+                            },
+                            window,
+                            cx,
+                            move |val, _, app_cx| {
+                                let m = match val {
+                                    "1" => 1,
+                                    "2" => 2,
+                                    _ => 0,
+                                };
+                                ent_of.update(app_cx, |this, cx| {
+                                    this.opt_feat_filter = m;
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                        .child(subtle_action_button(
+                            "optf-refresh",
+                            tr(lang, "刷新", "重新整理", "Refresh"),
+                            Some(IconName::RefreshCw),
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.optional_features_loading = true;
+                                cx.notify();
+                                cx.spawn(async move |this, cx| {
+                                    let list = cx
+                                        .background_executor()
+                                        .spawn(async { pers_apps_full::query_optional_features() })
+                                        .await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.optional_features = list;
+                                        this.optional_features_loaded = true;
+                                        this.optional_features_loading = false;
+                                        cx.notify();
+                                    });
+                                })
+                                .detach();
+                            }),
+                        )),
+                    filtered.is_empty(),
+                    cx,
+                ));
                 let len = filtered.len();
                 for (i, feat) in filtered.into_iter().enumerate() {
                     let fname = feat.name.clone();
@@ -803,7 +865,7 @@ pub fn render(
                 }
                 if len == 0 {
                     c = c.child(setting_row(
-                        tr(lang, "未检测到匹配的可选功能", "找不到相符的選用功能", "No matching optional features"),
+                        tr(lang, "当前筛选条件下暂无可选功能", "目前篩選條件下尚無選用功能", "No optional features match this filter"),
                         "",
                         div(),
                         true,
@@ -816,8 +878,8 @@ pub fn render(
         AppsTab::Aliases => {
             if !app.app_aliases_loaded {
                 loading_box(
-                    tr(lang, "正在读取应用执行别名", "正在讀取應用程式執行別名", "Loading App Execution Aliases"),
-                    tr(lang, "扫描 WindowsApps 命令行别名...", "正在掃描 WindowsApps 命令列別名...", "Scanning WindowsApps command aliases..."),
+                    tr(lang, "正在读取命令行别名", "正在讀取命令列別名", "Loading App Execution Aliases"),
+                    tr(lang, "扫描 WindowsApps 命令行快捷入口...", "正在掃描 WindowsApps 命令列捷徑...", "Scanning WindowsApps command aliases..."),
                     cx,
                 )
             } else {
@@ -827,7 +889,27 @@ pub fn render(
                     .filter(|a| filter.is_empty() || a.exe_name.to_lowercase().contains(&filter))
                     .cloned()
                     .collect();
-                let mut c = card(cx);
+                let mut c = card(cx).child(setting_row(
+                    tr(lang, "什么是命令行别名（应用执行别名）？", "什麼是命令列別名（應用程式執行別名）？", "What are App Execution Aliases?"),
+                    tr(
+                        lang,
+                        "控制在终端（CMD / PowerShell）或 Win + R 中输入命令（如 python.exe、wt.exe、notepad.exe）时启动哪个应用。最常见用途：关闭微软商店占位的 python.exe / python3.exe，防止输入 python 时误打开微软商店。",
+                        "控制在終端機（CMD / PowerShell）或 Win + R 輸入命令（如 python.exe、wt.exe、notepad.exe）時啟動哪個應用程式。最常見用途：關閉市集佔位的 python.exe，避免誤開 Microsoft Store。",
+                        "Controls which app runs when typing commands like python.exe, wt.exe, or notepad.exe in Terminal or Win+R. Common tip: turn off the Microsoft Store python.exe stub if you installed Python manually.",
+                    ),
+                    status_pill(
+                        tr_owned(
+                            lang,
+                            format!("共 {} 项", filtered.len()),
+                            format!("共 {} 項", filtered.len()),
+                            format!("{} total", filtered.len()),
+                        ),
+                        true,
+                        cx,
+                    ),
+                    filtered.is_empty(),
+                    cx,
+                ));
                 let len = filtered.len();
                 for (i, al) in filtered.into_iter().enumerate() {
                     let exe = al.exe_name.clone();
@@ -857,8 +939,8 @@ pub fn render(
                                         Ok(()) => this.toast_ok(
                                             tr_owned(
                                                 l,
-                                                format!("执行别名 {} 已{}", nm, if en { "启用" } else { "禁用" }),
-                                                format!("執行別名 {} 已{}", nm, if en { "啟用" } else { "停用" }),
+                                                format!("命令行别名 {} 已{}", nm, if en { "启用" } else { "禁用" }),
+                                                format!("命令列別名 {} 已{}", nm, if en { "啟用" } else { "停用" }),
                                                 format!("Alias {} {}", nm, if en { "enabled" } else { "disabled" }),
                                             ),
                                             cx,
@@ -873,7 +955,7 @@ pub fn render(
                 }
                 if len == 0 {
                     c = c.child(setting_row(
-                        tr(lang, "未发现匹配的应用执行别名", "找不到相符的應用程式執行別名", "No matching app execution aliases"),
+                        tr(lang, "未发现匹配的命令行别名", "找不到相符的命令列別名", "No matching app aliases"),
                         "",
                         div(),
                         true,

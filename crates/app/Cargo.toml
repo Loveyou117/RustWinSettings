@@ -17,5 +17,8 @@ rws-shell-suite = { path = "../shell-suite" }
 rws-updater = { path = "../updater" }
 gpui-kit = { version = "1.2", default-features = false, features = ["gpui-fast", "component", "assets"] }
 
+[target.'cfg(windows)'.dependencies]
+gpui-fast-windows = { version = "0.1.25", features = ["windows-manifest-provided-by-host"] }
+
 [build-dependencies]
 winresource.workspace = true

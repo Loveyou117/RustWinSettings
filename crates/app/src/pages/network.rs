@@ -5,13 +5,12 @@ use crate::ui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rws_core::{
     NavPage, tr, tr_owned, validate_hotspot_ssid, validate_proxy_server, validate_wifi_password,
 };
 use rws_shell_suite::process::format_bytes;
-use rws_win_api::{DnsPreset, net_dev_full, network, network_ext, wifi};
+use rws_win_api::{net_dev_full, network, network_ext, wifi};
 
 pub fn render(
     app: &mut SettingsApp,
@@ -32,13 +31,29 @@ pub fn render(
             let ssid_c = net.ssid.clone();
             let ssid_f = net.ssid.clone();
             let is_conn = net.connected;
+            let needs_pwd_prompt = net.secured && !net.has_profile;
             wifi_card = wifi_card.child(setting_row(
                 net.ssid.clone(),
                 tr_owned(
                     lang,
-                    format!("信号强度 {}% · {}", net.signal_quality, if net.secured { "已加密" } else { "开放网络" }),
-                    format!("訊號強度 {}% · {}", net.signal_quality, if net.secured { "已加密" } else { "開放網路" }),
-                    format!("Signal {}% · {}", net.signal_quality, if net.secured { "Secured" } else { "Open" }),
+                    format!(
+                        "信号强度 {}% · {}{}",
+                        net.signal_quality,
+                        if net.secured { "已加密" } else { "开放网络" },
+                        if net.has_profile { " · 已保存" } else { "" }
+                    ),
+                    format!(
+                        "訊號強度 {}% · {}{}",
+                        net.signal_quality,
+                        if net.secured { "已加密" } else { "開放網路" },
+                        if net.has_profile { " · 已儲存" } else { "" }
+                    ),
+                    format!(
+                        "Signal {}% · {}{}",
+                        net.signal_quality,
+                        if net.secured { "Secured" } else { "Open" },
+                        if net.has_profile { " · Saved" } else { "" }
+                    ),
                 ),
                 h_flex()
                     .gap_1p5()
@@ -83,10 +98,12 @@ pub fn render(
                             tr(lang, "连接", "連線", "Connect"),
                             None,
                             cx,
-                            cx.listener(move |this, _, _, cx| {
-                                let pwd = this.wifi_pwd_input.read(cx).value().to_string();
-                                if let Err(msg) = validate_wifi_password(&pwd) {
-                                    this.toast_err(msg, cx);
+                            cx.listener(move |this, _, window, cx| {
+                                if needs_pwd_prompt {
+                                    this.wifi_connect_ssid = Some(ssid_c.clone());
+                                    this.wifi_pwd_input
+                                        .update(cx, |i, cx| i.set_value("", window, cx));
+                                    cx.notify();
                                     return;
                                 }
                                 let ssid = ssid_c.clone();
@@ -94,10 +111,7 @@ pub fn render(
                                     let (res, nets) = cx
                                         .background_executor()
                                         .spawn(async move {
-                                            let r = network_ext::connect_wifi_network(
-                                                &ssid,
-                                                if pwd.is_empty() { None } else { Some(&pwd) },
-                                            );
+                                            let r = network_ext::connect_wifi_network(&ssid, None);
                                             (r, wifi::query_wifi_networks())
                                         })
                                         .await;
@@ -225,211 +239,137 @@ pub fn render(
     let mut adapters_card = card(cx);
     let len = app.network.adapters.len();
     for (i, a) in app.network.adapters.iter().enumerate() {
-        let name_for_dns = a.name.clone();
-        let name_for_ip = a.name.clone();
-        let cur_ipv4 = a.ipv4.clone();
-        let dns_btn = |preset: DnsPreset, id_suffix: &'static str, cx: &mut Context<SettingsApp>| {
-            let n = name_for_dns.clone();
-            let lbl = match preset {
-                DnsPreset::Dhcp => tr(lang, "自动 (DHCP)", "自動 (DHCP)", "Auto (DHCP)"),
-                DnsPreset::AliDns => tr(lang, "阿里 DNS", "阿里 DNS", "AliDNS"),
-                DnsPreset::Cloudflare => "Cloudflare",
-                DnsPreset::Google => "Google DNS",
-            };
-            subtle_action_button(
-                SharedString::from(format!("dns-{}-{}", i, id_suffix)),
-                lbl,
-                None,
-                cx,
-                cx.listener(move |_this, _, _, cx| {
-                    let n = n.clone();
-                    cx.spawn(async move |this, cx| {
-                        let res = cx
-                            .background_executor()
-                            .spawn(async move { network::apply_dns_preset(&n, preset) })
-                            .await;
-                        let _ = this.update(cx, |this, cx| {
-                            let l = this.lang();
-                            match res {
-                                Ok(()) => this.toast_ok(
-                                    tr_owned(
-                                        l,
-                                        format!("DNS 已切换为 {}", lbl),
-                                        format!("DNS 已切換為 {}", lbl),
-                                        format!("DNS switched to {}", lbl),
-                                    ),
-                                    cx,
-                                ),
-                                Err(e) => this.toast_err(format!("{}", e), cx),
-                            }
-                        });
-                    })
-                    .detach();
-                }),
-            )
-        };
-
+        let adapter_clone = a.clone();
         let kind_lbl = if a.is_wifi {
             "Wi-Fi"
         } else {
             tr(lang, "以太网", "乙太網路", "Ethernet")
         };
-
-        let row = v_flex()
-            .w_full()
-            .px_4()
-            .py_3()
-            .gap_2()
-            .when(i + 1 < len, |el| el.border_b_1().border_color(cx.theme().border))
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_medium()
-                                    .text_color(cx.theme().foreground)
-                                    .child(format!("{} ({})", a.name, kind_lbl)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{} · IPv4: {} · MAC: {}",
-                                        a.description,
-                                        if a.ipv4 == "未分配 IPv4" || a.ipv4.is_empty() {
-                                            tr(lang, "未分配 IPv4", "未指派 IPv4", "No IPv4 assigned")
-                                        } else {
-                                            a.ipv4.as_str()
-                                        },
-                                        a.mac
-                                    )),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(subtle_action_button(
-                                SharedString::from(format!("net-ip-cfg-{}", i)),
-                                tr(lang, "配置 IPv4", "設定 IPv4", "Configure IPv4"),
-                                None,
-                                cx,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.static_ip_adapter = Some(name_for_ip.clone());
-                                    let ip_prefill = if cur_ipv4.contains('.') && !cur_ipv4.contains(' ') {
-                                        cur_ipv4.clone()
-                                    } else {
-                                        String::new()
-                                    };
-                                    this.static_ip_input.update(cx, |inp, cx| {
-                                        inp.set_value(ip_prefill, window, cx);
-                                    });
-                                    this.static_mask_input.update(cx, |inp, cx| {
-                                        inp.set_value("255.255.255.0".to_string(), window, cx);
-                                    });
-                                    this.static_gw_input.update(cx, |inp, cx| {
-                                        inp.set_value(String::new(), window, cx);
-                                    });
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(status_pill(
-                                if a.connected {
-                                    tr(lang, "已连接", "已連線", "Connected")
-                                } else {
-                                    tr(lang, "未连接", "未連線", "Disconnected")
-                                },
-                                a.connected,
-                                cx,
-                            )),
-                    ),
-            )
-            .when(a.connected, |el| {
-                el.child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .mr_1()
-                                .child(tr(lang, "DNS 设置：", "DNS 設定：", "DNS:")),
-                        )
-                        .child(dns_btn(DnsPreset::Dhcp, "dhcp", cx))
-                        .child(dns_btn(DnsPreset::AliDns, "ali", cx))
-                        .child(dns_btn(DnsPreset::Cloudflare, "cf", cx))
-                        .child(dns_btn(DnsPreset::Google, "gg", cx)),
+        let ip_summary = if a.dhcp_v4_enabled {
+            if a.ipv4.is_empty() || a.is_apipa_v4 {
+                tr(lang, "自动 (DHCP · 未分配地址)", "自動 (DHCP · 未指派位址)", "Automatic (DHCP · No lease)").to_string()
+            } else {
+                tr_owned(
+                    lang,
+                    format!("自动 (DHCP) · {}", a.ipv4),
+                    format!("自動 (DHCP) · {}", a.ipv4),
+                    format!("Auto (DHCP) · {}", a.ipv4),
                 )
-            });
+            }
+        } else if a.ipv4.is_empty() {
+            tr(lang, "手动 · 未分配 IPv4", "手動 · 未指派 IPv4", "Manual · No IPv4").to_string()
+        } else {
+            tr_owned(
+                lang,
+                format!("手动 · {}", a.ipv4),
+                format!("手動 · {}", a.ipv4),
+                format!("Manual · {}", a.ipv4),
+            )
+        };
+        let dns_summary = if a.dns_v4_dhcp {
+            tr(lang, "DNS: 自动 (DHCP)", "DNS: 自動 (DHCP)", "DNS: Auto (DHCP)").to_string()
+        } else if !a.dns_v4_primary.is_empty() {
+            format!("DNS: {}", a.dns_v4_primary)
+        } else {
+            tr(lang, "DNS: 手动", "DNS: 手動", "DNS: Manual").to_string()
+        };
 
+        let row = setting_row(
+            format!("{} ({})", a.name, kind_lbl),
+            format!(
+                "{} · IPv4: {} · {}{}",
+                a.description,
+                ip_summary,
+                dns_summary,
+                if a.mac.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · MAC: {}", a.mac)
+                }
+            ),
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(subtle_action_button(
+                    SharedString::from(format!("net-cfg-{}", i)),
+                    tr(lang, "配置", "設定", "Configure"),
+                    Some(IconName::Settings),
+                    cx,
+                    cx.listener(move |this, _, window, cx| {
+                        this.open_net_config_modal(&adapter_clone, window, cx);
+                    }),
+                ))
+                .child(status_pill(
+                    if a.connected {
+                        tr(lang, "已连接", "已連線", "Connected")
+                    } else {
+                        tr(lang, "未连接", "未連線", "Disconnected")
+                    },
+                    a.connected,
+                    cx,
+                )),
+            i + 1 == len,
+            cx,
+        );
         adapters_card = adapters_card.child(row);
     }
+
+    let scan_wifi_btn = subtle_action_button(
+        "net-rescan-wifi",
+        tr(lang, "扫描 Wi-Fi", "掃描 Wi-Fi", "Scan Wi-Fi"),
+        Some(IconName::Wifi),
+        cx,
+        cx.listener(|_this, _, _, cx| {
+            cx.spawn(async move |this, cx| {
+                let nets = cx
+                    .background_executor()
+                    .spawn(async { wifi::query_wifi_networks() })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let l = this.lang();
+                    let c = nets.len();
+                    this.wifi_networks = nets;
+                    this.toast_ok(
+                        tr_owned(
+                            l,
+                            format!("已刷新 {} 个可用 Wi-Fi 网络", c),
+                            format!("已重新整理 {} 個可用 Wi-Fi 網路", c),
+                            format!("Found {} available Wi-Fi network(s)", c),
+                        ),
+                        cx,
+                    );
+                });
+            })
+            .detach();
+        }),
+    );
+
+    let flush_dns_btn = subtle_action_button(
+        "net-flush-dns",
+        tr(lang, "刷新 DNS 缓存", "清除 DNS 快取", "Flush DNS"),
+        Some(IconName::RefreshCw),
+        cx,
+        cx.listener(|_this, _, _, cx| {
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async { wifi::flush_dns_cache() })
+                    .await;
+                let _ = this.update(cx, |this, cx| match res {
+                    Ok(msg) => this.toast_ok(msg, cx),
+                    Err(e) => this.toast_err(format!("{}", e), cx),
+                });
+            })
+            .detach();
+        }),
+    );
 
     v_flex()
         .w_full()
         .child(page_header(
             NavPage::NetworkAndInternet.title_loc(lang),
             NavPage::NetworkAndInternet.subtitle_loc(lang),
-            Some(
-                h_flex()
-                    .gap_2()
-                    .child(subtle_action_button(
-                        "net-rescan-wifi",
-                        tr(lang, "扫描 Wi-Fi", "掃描 Wi-Fi", "Scan Wi-Fi"),
-                        Some(IconName::Wifi),
-                        cx,
-                        cx.listener(|_this, _, _, cx| {
-                            cx.spawn(async move |this, cx| {
-                                let nets = cx
-                                    .background_executor()
-                                    .spawn(async { wifi::query_wifi_networks() })
-                                    .await;
-                                let _ = this.update(cx, |this, cx| {
-                                    let l = this.lang();
-                                    let c = nets.len();
-                                    this.wifi_networks = nets;
-                                    this.toast_ok(
-                                        tr_owned(
-                                            l,
-                                            format!("已刷新 {} 个可用 Wi-Fi 网络", c),
-                                            format!("已重新整理 {} 個可用 Wi-Fi 網路", c),
-                                            format!("Found {} available Wi-Fi network(s)", c),
-                                        ),
-                                        cx,
-                                    );
-                                });
-                            })
-                            .detach();
-                        }),
-                    ))
-                    .child(subtle_action_button(
-                        "net-flush-dns",
-                        tr(lang, "刷新 DNS 缓存", "清除 DNS 快取", "Flush DNS"),
-                        Some(IconName::RefreshCw),
-                        cx,
-                        cx.listener(|_this, _, _, cx| {
-                            cx.spawn(async move |this, cx| {
-                                let res = cx
-                                    .background_executor()
-                                    .spawn(async { wifi::flush_dns_cache() })
-                                    .await;
-                                let _ = this.update(cx, |this, cx| match res {
-                                    Ok(msg) => this.toast_ok(msg, cx),
-                                    Err(e) => this.toast_err(format!("{}", e), cx),
-                                });
-                            })
-                            .detach();
-                        }),
-                    ))
-                    .into_any_element(),
-            ),
+            None,
             cx,
         ))
         .child(section_title(tr(lang, "飞行模式与移动热点", "飛航模式與行動熱點", "Airplane Mode & Mobile Hotspot"), cx))
@@ -681,24 +621,41 @@ pub fn render(
                     cx,
                 )),
         )
-        .child(section_title(tr(lang, "Wi-Fi 网络", "Wi-Fi 網路", "Wi-Fi Networks"), cx))
         .child(
-            card(cx).child(setting_row(
-                tr(lang, "网络连接密码", "網路連線密碼", "Wi-Fi network password"),
-                tr(lang, "连接未保存的加密无线网络前可先填写 8–63 位密码，已保存网络可留空", "連線未儲存的加密無線網路前可先填寫 8–63 位密碼，已儲存網路可留空", "Enter 8–63 char password for new secured networks (blank for saved)"),
-                {
-                    let wp = app.wifi_pwd_input.read(cx).value().to_string();
-                    let wp_bad = !wp.is_empty() && validate_wifi_password(&wp).is_err();
-                    styled_input(&app.wifi_pwd_input, Some(INPUT_W), Some(IconName::Lock), wp_bad, cx)
-                },
-                true,
-                cx,
-            )),
+            h_flex()
+                .w_full()
+                .mt_5()
+                .mb_2()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr(lang, "Wi-Fi 网络", "Wi-Fi 網路", "Wi-Fi Networks")),
+                )
+                .child(scan_wifi_btn),
         )
-        .child(div().mt_2().child(wifi_section))
+        .child(wifi_section)
         .child(section_title(tr(lang, "VPN 连接", "VPN 連線", "VPN Connections"), cx))
         .child(vpn_card)
-        .child(section_title(tr(lang, "网络适配器与 DNS", "網路介面卡與 DNS", "Network Adapters & DNS"), cx))
+        .child(
+            h_flex()
+                .w_full()
+                .mt_5()
+                .mb_2()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr(lang, "网络适配器与 DNS", "網路介面卡與 DNS", "Network Adapters & DNS")),
+                )
+                .child(flush_dns_btn),
+        )
         .child(adapters_card)
         .child(section_title(tr(lang, "数据使用量与高级网络设置", "資料使用量與進階網路設定", "Data Usage & Advanced Network"), cx))
         .child(

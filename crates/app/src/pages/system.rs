@@ -71,6 +71,14 @@ pub fn render(
 
 fn render_display(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
     let lang = app.lang();
+    let sel_idx = app
+        .selected_display_idx
+        .min(app.displays.len().saturating_sub(1));
+    let selected_disp = app.displays.get(sel_idx).cloned();
+    let all_devs: Vec<String> = app.displays.iter().map(|x| x.device_name.clone()).collect();
+    let has_multi = app.displays.len() > 1;
+    let has_pending_layout = app.display_draft_positions.is_some();
+
     let displays_section = if app.displays.is_empty() && !app.core_hydrated {
         loading_box(
             tr(lang, "正在读取显示器信息", "正在讀取顯示器資訊", "Reading display info"),
@@ -82,95 +90,367 @@ fn render_display(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
             ),
             cx,
         )
+    } else if app.displays.is_empty() {
+        card(cx).child(setting_row(
+            tr(lang, "未检测到活动显示器", "未偵測到使用中的顯示器", "No active display detected"),
+            "",
+            div(),
+            true,
+            cx,
+        ))
     } else {
-        let mut displays_card = card(cx);
-        let len = app.displays.len();
-        let all_devs: Vec<String> = app.displays.iter().map(|x| x.device_name.clone()).collect();
-        for (i, d) in app.displays.iter().enumerate() {
-            let dev_name = d.device_name.clone();
-            let all_clone = all_devs.clone();
-            displays_card = displays_card.child(setting_row(
-                format!(
-                    "{}{}",
-                    d.adapter_name,
-                    if d.is_primary {
-                        tr(lang, "（主显示器）", "（主顯示器）", " (Primary)")
+        // Compute proportional visual coordinates inside a 760 x 210 canvas (just like Windows 11 Display Arrangement!)
+        let canvas_w = 760.0_f32;
+        let canvas_h = 200.0_f32;
+        let pad = 22.0_f32;
+        let effective_rects: Vec<(usize, String, i32, i32, u32, u32, bool)> = app
+            .displays
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let (px_x, px_y) = app
+                    .display_draft_positions
+                    .as_ref()
+                    .and_then(|draft| draft.get(i).map(|(_, x, y)| (*x, *y)))
+                    .unwrap_or((d.pos_x, d.pos_y));
+                (
+                    i,
+                    d.device_name.clone(),
+                    px_x,
+                    px_y,
+                    d.width.max(640),
+                    d.height.max(480),
+                    d.is_primary,
+                )
+            })
+            .collect();
+
+        let min_x = effective_rects.iter().map(|r| r.2).min().unwrap_or(0) as f32;
+        let min_y = effective_rects.iter().map(|r| r.3).min().unwrap_or(0) as f32;
+        let max_x = effective_rects
+            .iter()
+            .map(|r| r.2 + r.4 as i32)
+            .max()
+            .unwrap_or(1920) as f32;
+        let max_y = effective_rects
+            .iter()
+            .map(|r| r.3 + r.5 as i32)
+            .max()
+            .unwrap_or(1080) as f32;
+        let span_w = (max_x - min_x).max(1.0);
+        let span_h = (max_y - min_y).max(1.0);
+        let scale = ((canvas_w - pad * 2.0) / span_w)
+            .min((canvas_h - pad * 2.0) / span_h)
+            .min(0.085);
+        let drawn_w = span_w * scale;
+        let drawn_h = span_h * scale;
+        let off_x = (canvas_w - drawn_w) * 0.5;
+        let off_y = (canvas_h - drawn_h) * 0.5;
+
+        let mut canvas_box = div()
+            .relative()
+            .w_full()
+            .h(px(canvas_h))
+            .overflow_hidden();
+
+        for (i, _dev, rx, ry, rw, rh, is_prim) in &effective_rects {
+            let idx = *i;
+            let disp_num = app.displays[idx].display_index;
+            let is_sel = idx == sel_idx;
+            let x = off_x + (*rx as f32 - min_x) * scale;
+            let y = off_y + (*ry as f32 - min_y) * scale;
+            let w = (*rw as f32 * scale).max(66.0);
+            let h = (*rh as f32 * scale).max(52.0);
+            let bg = if is_sel {
+                cx.theme().primary
+            } else {
+                cx.theme().muted
+            };
+            let fg = if is_sel {
+                gpui_kit::white()
+            } else {
+                cx.theme().foreground
+            };
+            canvas_box = canvas_box.child(
+                div()
+                    .id(SharedString::from(format!("disp-tile-{}", idx)))
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded(px(8.0))
+                    .border_2()
+                    .border_color(if is_sel {
+                        gpui_kit::white().opacity(0.65)
                     } else {
-                        ""
-                    }
-                ),
-                format!(
-                    "{} · {} × {} @ {} Hz",
-                    d.device_name, d.width, d.height, d.refresh_hz
-                ),
-                h_flex()
-                    .gap_2()
+                        cx.theme().border
+                    })
+                    .bg(bg)
+                    .shadow_md()
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
                     .items_center()
-                    .child(status_pill(format!("{} Hz", d.refresh_hz), d.is_primary, cx))
-                    .when(!d.is_primary && len > 1, |row| {
-                        row.child(subtle_action_button(
-                            SharedString::from(format!("disp-prim-{}", i)),
-                            tr(lang, "设为主显示器", "設為主顯示器", "Make primary"),
+                    .justify_center()
+                    .capture_any_mouse_down(cx.listener(
+                        move |this, ev: &MouseDownEvent, window, cx| {
+                            if ev.button == MouseButton::Left {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                this.select_display(idx, cx);
+                            }
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_bold()
+                            .text_color(fg)
+                            .child(disp_num.to_string()),
+                    )
+                    .when(*is_prim, |tile| {
+                        tile.child(
+                            div()
+                                .text_xs()
+                                .text_color(fg.opacity(0.85))
+                                .child(tr(lang, "主屏", "主螢幕", "Main")),
+                        )
+                    }),
+            );
+        }
+
+        let sel_info_bar = selected_disp.as_ref().map(|d| {
+            let dev_prim = d.device_name.clone();
+            let dev_disc = d.device_name.clone();
+            let all_clone = all_devs.clone();
+            let is_prim = d.is_primary;
+            h_flex()
+                .w_full()
+                .px_4()
+                .py_3()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .child(format!(
+                                    "#{} · {}{}",
+                                    d.display_index,
+                                    d.adapter_name,
+                                    if is_prim {
+                                        tr(lang, "（主显示器）", "（主顯示器）", " (Primary)")
+                                    } else {
+                                        ""
+                                    }
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} · {} × {} @ {} Hz · ({}, {})",
+                                    d.device_name, d.width, d.height, d.refresh_hz, d.pos_x, d.pos_y
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .flex_wrap()
+                        .when(has_multi, |row| {
+                            row.child(subtle_action_button(
+                                "disp-nudge-left",
+                                tr(lang, "左移", "左移", "←"),
+                                None,
+                                cx,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.nudge_selected_display(-240, 0, cx);
+                                }),
+                            ))
+                            .child(subtle_action_button(
+                                "disp-nudge-right",
+                                tr(lang, "右移", "右移", "→"),
+                                None,
+                                cx,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.nudge_selected_display(240, 0, cx);
+                                }),
+                            ))
+                            .child(subtle_action_button(
+                                "disp-nudge-up",
+                                tr(lang, "上移", "上移", "↑"),
+                                None,
+                                cx,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.nudge_selected_display(0, -160, cx);
+                                }),
+                            ))
+                            .child(subtle_action_button(
+                                "disp-nudge-down",
+                                tr(lang, "下移", "下移", "↓"),
+                                None,
+                                cx,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.nudge_selected_display(0, 160, cx);
+                                }),
+                            ))
+                        })
+                        .when(has_pending_layout, |row| {
+                            row.child(crate::ui::primary_action_button(
+                                "disp-apply-layout",
+                                tr(lang, "应用排列", "套用排列", "Apply"),
+                                Some(IconName::Save),
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.apply_display_draft_layout(cx);
+                                }),
+                            ))
+                            .child(subtle_action_button(
+                                "disp-cancel-layout",
+                                tr(lang, "取消", "取消", "Cancel"),
+                                None,
+                                cx,
+                                cx.listener(|this, _, _, cx| {
+                                    this.display_draft_positions = None;
+                                    cx.notify();
+                                }),
+                            ))
+                        })
+                        .child(subtle_action_button(
+                            "disp-identify",
+                            tr(lang, "标识", "識別", "Identify"),
                             None,
                             cx,
-                            cx.listener(move |_this, _, _, cx| {
-                                let dev = dev_name.clone();
-                                let all = all_clone.clone();
-                                cx.spawn(async move |this, cx| {
-                                    let (res, disps) = cx
-                                        .background_executor()
-                                        .spawn(async move {
-                                            let r = system_full::set_primary_display(&dev, &all);
-                                            (r, system::query_displays())
-                                        })
-                                        .await;
-                                    let _ = this.update(cx, |this, cx| {
-                                        let l = this.lang();
-                                        this.displays = disps;
-                                        match res {
-                                            Ok(()) => this.toast_ok(
-                                                tr(l, "已切换主显示器", "已切換主顯示器", "Primary display updated"),
-                                                cx,
-                                            ),
-                                            Err(e) => this.toast_err(format!("{}", e), cx),
-                                        }
-                                    });
-                                })
-                                .detach();
+                            cx.listener(|this, _, _, cx| {
+                                let disps = this.displays.clone();
+                                system_full::identify_displays(&disps);
+                                let l = this.lang();
+                                this.toast_ok(
+                                    tr(l, "已在各显示器左下角显示编号标识", "已在各顯示器左下角顯示編號識別", "Displaying monitor numbers on each screen"),
+                                    cx,
+                                );
                             }),
                         ))
-                    }),
-                i + 1 == len,
-                cx,
-            ));
-        }
-        if len == 0 {
-            displays_card = displays_card.child(setting_row(
-                tr(lang, "未检测到活动显示器", "未偵測到使用中的顯示器", "No active display detected"),
-                "",
-                div(),
-                true,
-                cx,
-            ));
-        }
-        displays_card
+                        .when(!is_prim && has_multi, |row| {
+                            row.child(subtle_action_button(
+                                "disp-make-prim",
+                                tr(lang, "设为主显示器", "設為主顯示器", "Make primary"),
+                                None,
+                                cx,
+                                cx.listener(move |_this, _, _, cx| {
+                                    let dev = dev_prim.clone();
+                                    let all = all_clone.clone();
+                                    cx.spawn(async move |this, cx| {
+                                        let (res, disps) = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                let r = system_full::set_primary_display(&dev, &all);
+                                                (r, system::query_displays())
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            let l = this.lang();
+                                            this.displays = disps;
+                                            this.display_draft_positions = None;
+                                            match res {
+                                                Ok(()) => this.toast_ok(
+                                                    tr(l, "已切换主显示器", "已切換主顯示器", "Primary display updated"),
+                                                    cx,
+                                                ),
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            ))
+                            .child(danger_action_button(
+                                "disp-disconnect",
+                                tr(lang, "断开此显示器", "中斷此顯示器", "Disconnect"),
+                                None,
+                                cx,
+                                cx.listener(move |_this, _, _, cx| {
+                                    let dev = dev_disc.clone();
+                                    cx.spawn(async move |this, cx| {
+                                        let (res, disps) = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                let r = system_full::disconnect_display(&dev);
+                                                (r, system::query_displays())
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            let l = this.lang();
+                                            this.displays = disps;
+                                            this.selected_display_idx = 0;
+                                            this.display_draft_positions = None;
+                                            match res {
+                                                Ok(()) => this.toast_ok(
+                                                    tr(l, "已断开所选显示器", "已中斷所選顯示器", "Disconnected selected display"),
+                                                    cx,
+                                                ),
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            ))
+                        }),
+                )
+        });
+
+        card(cx)
+            .child(
+                v_flex()
+                    .w_full()
+                    .child(
+                        div()
+                            .px_4()
+                            .pt_3()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr(
+                                lang,
+                                "点击下方显示器编号选中要配置的屏幕，多屏时可调整相对排列位置并点击「应用排列」",
+                                "點擊下方顯示器編號選取要設定的螢幕，多螢幕時可調整相對排列位置並點擊「套用排列」",
+                                "Click a display tile below to select it; use arrows to rearrange multi-monitor positions and click Apply",
+                            )),
+                    )
+                    .child(canvas_box)
+                    .when_some(sel_info_bar, |v, bar| v.child(bar)),
+            )
     };
 
-    let cur_res_label = app
-        .displays
-        .first()
+    let cur_res_label = selected_disp
+        .as_ref()
         .map(|d| format!("{} × {}", d.width, d.height))
         .unwrap_or_else(|| tr(lang, "正在读取...", "正在讀取...", "Reading...").into());
-    let cur_hz_label = app
-        .displays
-        .first()
+    let cur_hz_label = selected_disp
+        .as_ref()
         .map(|d| format!("{} Hz", d.refresh_hz))
         .unwrap_or_else(|| "60 Hz".into());
+    let sel_dev_for_hdr = selected_disp
+        .as_ref()
+        .map(|d| d.device_name.clone())
+        .unwrap_or_default();
 
     v_flex()
         .w_full()
         .child(section_title(
-            tr(lang, "已连接的显示器", "已連線的顯示器", "Connected displays"),
+            tr(lang, "显示器排列与选择", "顯示器排列與選取", "Display arrangement & selection"),
             cx,
         ))
         .child(displays_section)
@@ -306,14 +586,15 @@ fn render_display(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                     app.display_adv.hdr_enabled,
                     true,
                     cx,
-                    cx.listener(|this, checked: &bool, _, cx| {
+                    cx.listener(move |this, checked: &bool, _, cx| {
                         let v = *checked;
                         let prev = this.display_adv.hdr_enabled;
+                        let dev = sel_dev_for_hdr.clone();
                         this.display_adv.hdr_enabled = v;
                         cx.spawn(async move |this, cx| {
                             let res = cx
                                 .background_executor()
-                                .spawn(async move { system_full::set_hdr_enabled(v) })
+                                .spawn(async move { system_full::set_hdr_enabled_for(&dev, v) })
                                 .await;
                             let _ = this.update(cx, |this, cx| {
                                 let l = this.lang();

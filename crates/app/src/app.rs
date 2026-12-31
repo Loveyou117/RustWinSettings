@@ -3,9 +3,12 @@ use crate::datetime_picker::{
     ActiveDatePicker, ActiveTimePicker, render_date_picker_modal, render_time_picker_modal,
 };
 use crate::extra_modals::{
-    render_change_pwd_modal, render_env_vars_modal, render_rename_pc_modal, render_static_ip_modal,
+    render_change_pwd_modal, render_env_vars_modal, render_rename_pc_modal,
 };
 use crate::modals::{render_confirm_modal, render_create_user_modal, render_picker_modal};
+use crate::net_app_modals::{
+    render_default_app_modal, render_net_config_modal, render_wifi_connect_modal,
+};
 use crate::onboarding::render_onboarding;
 use crate::pages;
 use crate::palette::render_command_palette;
@@ -32,19 +35,20 @@ use rws_shell_suite::{
 };
 use rws_updater::{ReleaseInfo, check_self_update, download_and_apply_hot_update};
 use rws_win_api::{
-    A11yExtrasState, AccessibilityState, ActivationSummary, AdvancedState, AppAliasItem,
-    AppAudioSession, AudioEndpointInfo, AudioState, ColorFilterState, DevicesExtrasState,
-    DevicesState, DisplayAdvancedState, DisplayInfo, DisplayModeOption, DriveInfo,
-    GamingExtrasState, GpuAppPref, InstalledApp, IntegrationState, KeyboardLayoutOption,
-    LocalUserInfo, MicrosoftAccountInfo, MsixAppInfo, NetworkExtrasState, NetworkState,
-    NotifAndShareState, OptionalFeatureItem, PersonalizationExtrasState, PersonalizationState,
-    PowerExtrasState, PowerState, PowerTimeouts, PrivacySecurityState, ScannedBluetoothDevice,
-    SecurityExtrasState, ServiceInfo, SignInOptionsState, SoundExtrasState, StartupItem,
-    StorageCategoryItem, SystemExtrasState, SystemInfo, TimeLangExtrasState, TimeLanguageState,
-    TimezoneOption, TouchpadSettings, UpdateExtrasState, UpdateHistoryItem, VpnEntry,
-    WifiNetworkInfo, WindowsCapabilities, WindowsUpdateState, accessibility, accounts_time,
-    advanced, apps, audio_ext, devices, devices_ext, display_ext, integration, native_pages,
-    net_dev_full, network, network_ext, pers_apps_full, personalization, power_ext, privacy_update,
+    A11yExtrasState, AccessibilityState, ActivationSummary, AdapterInfo, AdvancedState,
+    AppAliasItem, AppAudioSession, AudioEndpointInfo, AudioState, ColorFilterState,
+    CursorSchemeItem, DefaultAppCandidate, DevicesExtrasState, DevicesState, DisplayAdvancedState,
+    DisplayInfo, DisplayModeOption, DohMode, DriveInfo, GamingExtrasState, GpuAppPref,
+    InstalledApp, IntegrationState, KeyboardLayoutOption, LocalUserInfo, MicrosoftAccountInfo,
+    MsixAppInfo, NetworkExtrasState, NetworkState, NotifAndShareState, OptionalFeatureItem,
+    PersonalizationExtrasState, PersonalizationState, PowerExtrasState, PowerState, PowerTimeouts,
+    PrivacySecurityState, ScannedBluetoothDevice, SecurityExtrasState, ServiceInfo,
+    SignInOptionsState, SoundExtrasState, StartupItem, StorageCategoryItem, SystemExtrasState,
+    SystemInfo, TimeLangExtrasState, TimeLanguageState, TimezoneOption, TouchpadSettings,
+    UpdateExtrasState, UpdateHistoryItem, VpnEntry, WifiNetworkInfo, WindowsCapabilities,
+    WindowsThemeItem, WindowsUpdateState, WuScanResult, accessibility, accounts_time, advanced,
+    apps, audio_ext, devices, devices_ext, display_ext, integration, native_pages, net_dev_full,
+    network, network_ext, pers_apps_full, personalization, power_ext, privacy_update,
     security_update_full, system, system_full, user_media_full, wifi,
 };
 use std::sync::mpsc;
@@ -149,6 +153,38 @@ pub enum PickerKind {
     DeliveryOptFgLimit,
     AppLanguage,
     ToastDuration,
+    CursorScheme,
+    WakeupSignin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetConfigTab {
+    Ip,
+    Dns,
+}
+
+#[derive(Debug, Clone)]
+pub struct NetConfigModalState {
+    pub adapter_name: String,
+    pub tab: NetConfigTab,
+    pub ip_manual: bool,
+    pub ipv4_enabled: bool,
+    pub ipv6_enabled: bool,
+    pub dns_manual: bool,
+    pub dns_ipv4_enabled: bool,
+    pub dns_ipv6_enabled: bool,
+    pub doh4_primary: DohMode,
+    pub doh4_secondary: DohMode,
+    pub doh6_primary: DohMode,
+    pub doh6_secondary: DohMode,
+}
+
+#[derive(Debug, Clone)]
+pub struct DefaultAppModalState {
+    pub label: String,
+    pub target: String,
+    pub current_friendly: String,
+    pub candidates: Vec<DefaultAppCandidate>,
 }
 
 #[derive(Debug, Clone)]
@@ -275,7 +311,9 @@ pub struct SettingsApp {
     pub show_rename_pc_modal: bool,
     pub show_env_modal: bool,
     pub env_var_scope_sys: bool,
-    pub static_ip_adapter: Option<String>,
+    pub wifi_connect_ssid: Option<String>,
+    pub net_config_modal: Option<NetConfigModalState>,
+    pub default_app_modal: Option<DefaultAppModalState>,
     pub change_pwd_user: Option<String>,
 
     // Auto-updater, Suite installer & silent background progress banners
@@ -286,6 +324,8 @@ pub struct SettingsApp {
     pub uninstall_progress: Option<(String, String, f64)>,
     pub optional_feature_busy: Option<String>,
     pub kb_uninstalling: Option<String>,
+    pub wu_scan_progress: Option<(String, f64)>,
+    pub wu_scan_result: Option<WuScanResult>,
 
     // Command palette & inputs / sliders
     pub palette_open: bool,
@@ -308,6 +348,14 @@ pub struct SettingsApp {
     pub static_ip_input: Entity<InputState>,
     pub static_mask_input: Entity<InputState>,
     pub static_gw_input: Entity<InputState>,
+    pub net_dns4_primary_input: Entity<InputState>,
+    pub net_dns4_secondary_input: Entity<InputState>,
+    pub net_ipv6_input: Entity<InputState>,
+    pub net_ipv6_prefix_input: Entity<InputState>,
+    pub net_ipv6_gw_input: Entity<InputState>,
+    pub net_dns6_primary_input: Entity<InputState>,
+    pub net_dns6_secondary_input: Entity<InputState>,
+    pub save_theme_name_input: Entity<InputState>,
     pub slideshow_folder_input: Entity<InputState>,
     pub change_pwd_input: Entity<InputState>,
     pub ntp_server_input: Entity<InputState>,
@@ -326,11 +374,15 @@ pub struct SettingsApp {
     pub picker_scroll: ScrollHandle,
     pub whats_new_scroll: ScrollHandle,
     pub env_scroll: ScrollHandle,
+    pub net_config_scroll: ScrollHandle,
+    pub default_app_scroll: ScrollHandle,
     fast_tx: mpsc::Sender<FastWorkerMsg>,
 
     // Core Windows state (all heavy items hydrated asynchronously!)
     pub sys_info: SystemInfo,
     pub displays: Vec<DisplayInfo>,
+    pub selected_display_idx: usize,
+    pub display_draft_positions: Option<Vec<(String, i32, i32)>>,
     pub display_modes: Vec<DisplayModeOption>,
     pub display_adv: DisplayAdvancedState,
     pub night_light_on: bool,
@@ -355,6 +407,9 @@ pub struct SettingsApp {
     pub env_vars_sys: Vec<(String, String)>,
     pub personalization: PersonalizationState,
     pub pers_extras: PersonalizationExtrasState,
+    pub windows_themes: Vec<WindowsThemeItem>,
+    pub cursor_schemes: Vec<CursorSchemeItem>,
+    pub active_cursor_scheme: String,
     pub lockscreen_image: String,
     pub installed_fonts: Vec<(String, String)>,
     pub network: NetworkState,
@@ -408,6 +463,7 @@ pub struct SettingsApp {
     pub optional_features: Vec<OptionalFeatureItem>,
     pub optional_features_loaded: bool,
     pub optional_features_loading: bool,
+    pub opt_feat_filter: u8,
     pub app_aliases: Vec<AppAliasItem>,
     pub app_aliases_loaded: bool,
 
@@ -501,6 +557,8 @@ impl SettingsApp {
         let signin_options = user_media_full::query_signin_options();
         let time_lang_extras = user_media_full::query_time_lang_extras();
         let gaming_extras = user_media_full::query_gaming_extras();
+        let (cur_scheme_init, is_custom_cur, cur_schemes_init) =
+            pers_apps_full::query_cursor_schemes();
         let a11y_extras = A11yExtrasState {
             magnifier_running: false,
             narrator_running: false,
@@ -509,6 +567,8 @@ impl SettingsApp {
             audio_flash_mode: 0,
             live_captions_running: false,
             voice_access_running: false,
+            active_cursor_scheme: cur_scheme_init.clone(),
+            is_custom_cursor_scheme: is_custom_cur,
         };
         let security_extras = security_update_full::query_security_extras_fast();
         let update_extras = security_update_full::query_update_extras_fast();
@@ -626,6 +686,37 @@ impl SettingsApp {
         });
         let static_gw_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("192.168.1.1")
+        });
+        let net_dns4_primary_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("223.5.5.5 / 1.1.1.1")
+        });
+        let net_dns4_secondary_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("223.6.6.6 / 1.0.0.1")
+        });
+        let net_ipv6_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("2001:db8::10")
+        });
+        let net_ipv6_prefix_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("64")
+                .default_value("64")
+        });
+        let net_ipv6_gw_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("fe80::1")
+        });
+        let net_dns6_primary_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("2400:3200::1 / 2606:4700:4700::1111")
+        });
+        let net_dns6_secondary_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("2400:3200:baba::1 / 2606:4700:4700::1001")
+        });
+        let save_theme_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(
+                init_lang,
+                "输入自定义主题名称",
+                "輸入自訂佈景主題名稱",
+                "Enter custom theme name",
+            ))
         });
         let ss_init = pers_extras.slideshow_folder.clone();
         let slideshow_folder_input = cx.new(|cx| {
@@ -944,8 +1035,8 @@ impl SettingsApp {
                 cx.notify();
             });
 
-            // Phase 2: silent background pre-warming of remaining pages + full timezone & keyboard catalogs!
-            let (temp_stats, argus_bytes, arke_bytes, users, fonts, all_tzs, all_kbds, dev_ex, net_ex, snd_ex, a11y_ex) = cx
+            // Phase 2: silent background pre-warming of remaining pages + full timezone, keyboard, themes & cursors!
+            let (temp_stats, argus_bytes, arke_bytes, users, fonts, all_tzs, all_kbds, dev_ex, net_ex, snd_ex, a11y_ex, win_themes, cur_schemes) = cx
                 .background_executor()
                 .spawn(async {
                     (
@@ -960,6 +1051,8 @@ impl SettingsApp {
                         net_dev_full::query_network_extras(),
                         system_full::query_sound_extras(),
                         user_media_full::query_a11y_extras(),
+                        pers_apps_full::query_windows_themes(),
+                        pers_apps_full::query_cursor_schemes(),
                     )
                 })
                 .await;
@@ -974,7 +1067,13 @@ impl SettingsApp {
                 let mic_v = snd_ex.input_volume_percent as f32;
                 this.sound_extras = snd_ex;
                 this.mic_volume_slider.update(cx, |s, cx| s.set_value(mic_v, window, cx));
+                let (cur_scheme_name, cur_is_custom, cur_scheme_list) = cur_schemes;
+                this.active_cursor_scheme = cur_scheme_name.clone();
                 this.a11y_extras = a11y_ex;
+                this.a11y_extras.active_cursor_scheme = cur_scheme_name;
+                this.a11y_extras.is_custom_cursor_scheme = cur_is_custom;
+                this.windows_themes = win_themes;
+                this.cursor_schemes = cur_scheme_list;
                 if !net_ex.hotspot_ssid.is_empty() {
                     let s = net_ex.hotspot_ssid.clone();
                     this.hotspot_ssid_input.update(cx, |i, cx| i.set_value(s, window, cx));
@@ -1095,7 +1194,9 @@ impl SettingsApp {
             show_rename_pc_modal: false,
             show_env_modal: false,
             env_var_scope_sys: false,
-            static_ip_adapter: None,
+            wifi_connect_ssid: None,
+            net_config_modal: None,
+            default_app_modal: None,
             change_pwd_user: None,
             update_status: UpdateStatus::Idle,
             suite_installing: None,
@@ -1104,6 +1205,8 @@ impl SettingsApp {
             uninstall_progress: None,
             optional_feature_busy: None,
             kb_uninstalling: None,
+            wu_scan_progress: None,
+            wu_scan_result: None,
             palette_open: false,
             palette_selected: 0,
             palette_input,
@@ -1124,6 +1227,14 @@ impl SettingsApp {
             static_ip_input,
             static_mask_input,
             static_gw_input,
+            net_dns4_primary_input,
+            net_dns4_secondary_input,
+            net_ipv6_input,
+            net_ipv6_prefix_input,
+            net_ipv6_gw_input,
+            net_dns6_primary_input,
+            net_dns6_secondary_input,
+            save_theme_name_input,
             slideshow_folder_input,
             change_pwd_input,
             ntp_server_input,
@@ -1142,9 +1253,13 @@ impl SettingsApp {
             picker_scroll: ScrollHandle::new(),
             whats_new_scroll: ScrollHandle::new(),
             env_scroll: ScrollHandle::new(),
+            net_config_scroll: ScrollHandle::new(),
+            default_app_scroll: ScrollHandle::new(),
             fast_tx,
             sys_info,
             displays: Vec::new(),
+            selected_display_idx: 0,
+            display_draft_positions: None,
             display_modes: Vec::new(),
             display_adv: DisplayAdvancedState {
                 dpi_percent: 100,
@@ -1198,6 +1313,9 @@ impl SettingsApp {
             env_vars_sys: Vec::new(),
             personalization,
             pers_extras,
+            windows_themes: Vec::new(),
+            cursor_schemes: cur_schemes_init,
+            active_cursor_scheme: cur_scheme_init,
             lockscreen_image,
             installed_fonts: Vec::new(),
             network: NetworkState {
@@ -1276,6 +1394,7 @@ impl SettingsApp {
             optional_features: Vec::new(),
             optional_features_loaded: false,
             optional_features_loading: false,
+            opt_feat_filter: 0,
             app_aliases: Vec::new(),
             app_aliases_loaded: false,
             apps_loaded: false,
@@ -1369,6 +1488,38 @@ impl SettingsApp {
                         this.apply_route(route, cx);
                     });
                 }
+            }
+        })
+        .detach();
+
+        // Live process sync for Accessibility tools (Magnifier, Narrator, Live Captions, Voice Access)
+        // Polls (<1 ms CreateToolhelp32Snapshot) only while viewing the Accessibility page so manual closures auto-sync!
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(1500)).await;
+                let on_a11y = this
+                    .read_with(cx, |this, _| this.active_page == NavPage::Accessibility)
+                    .unwrap_or(false);
+                if !on_a11y {
+                    continue;
+                }
+                let (mag, nar, cap, voice) = cx
+                    .background_executor()
+                    .spawn(async { user_media_full::query_a11y_running_flags() })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.a11y_extras.magnifier_running != mag
+                        || this.a11y_extras.narrator_running != nar
+                        || this.a11y_extras.live_captions_running != cap
+                        || this.a11y_extras.voice_access_running != voice
+                    {
+                        this.a11y_extras.magnifier_running = mag;
+                        this.a11y_extras.narrator_running = nar;
+                        this.a11y_extras.live_captions_running = cap;
+                        this.a11y_extras.voice_access_running = voice;
+                        cx.notify();
+                    }
+                });
             }
         })
         .detach();
@@ -1579,11 +1730,371 @@ impl SettingsApp {
         );
     }
 
+    pub fn selected_display(&self) -> Option<&DisplayInfo> {
+        self.displays
+            .get(self.selected_display_idx)
+            .or_else(|| self.displays.first())
+    }
+
+    pub fn select_display(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.displays.len() {
+            return;
+        }
+        self.selected_display_idx = idx;
+        let dev = self.displays[idx].device_name.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (modes, adv) = cx
+                .background_executor()
+                .spawn(async move {
+                    (
+                        display_ext::query_display_modes(&dev),
+                        system_full::query_display_advanced(&dev),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.display_modes = modes;
+                this.display_adv = adv;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn nudge_selected_display(&mut self, dx: i32, dy: i32, cx: &mut Context<Self>) {
+        let Some(sel_dev) = self.selected_display().map(|d| d.device_name.clone()) else {
+            return;
+        };
+        let draft = self.display_draft_positions.get_or_insert_with(|| {
+            self.displays
+                .iter()
+                .map(|d| (d.device_name.clone(), d.pos_x, d.pos_y))
+                .collect()
+        });
+        if let Some((_, x, y)) = draft.iter_mut().find(|(n, _, _)| n == &sel_dev) {
+            *x += dx;
+            *y += dy;
+        }
+        cx.notify();
+    }
+
+    pub fn apply_display_draft_layout(&mut self, cx: &mut Context<Self>) {
+        let Some(positions) = self.display_draft_positions.take() else {
+            return;
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (res, disps) = cx
+                .background_executor()
+                .spawn(async move {
+                    let r = system_full::apply_display_layout(&positions);
+                    (r, system::query_displays())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let l = this.lang();
+                this.displays = disps;
+                match res {
+                    Ok(()) => this.toast_ok(
+                        tr(l, "多显示器排列布局已应用", "多顯示器排列配置已套用", "Multi-display arrangement applied"),
+                        cx,
+                    ),
+                    Err(e) => this.toast_err(format!("{}", e), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_net_config_modal(
+        &mut self,
+        adapter: &AdapterInfo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ip_manual = !adapter.dhcp_v4_enabled;
+        let dns_manual = !adapter.dns_v4_dhcp || !adapter.dns_v6_dhcp;
+        let init_ip4 = if ip_manual && !adapter.is_apipa_v4 {
+            adapter.ipv4.clone()
+        } else {
+            String::new()
+        };
+        let init_mask = if ip_manual && !adapter.subnet_mask_v4.is_empty() {
+            adapter.subnet_mask_v4.clone()
+        } else {
+            "255.255.255.0".to_string()
+        };
+        let init_gw4 = if ip_manual {
+            adapter.gateway_v4.clone()
+        } else {
+            String::new()
+        };
+        let init_dns4_p = if !adapter.dns_v4_dhcp {
+            adapter.dns_v4_primary.clone()
+        } else {
+            String::new()
+        };
+        let init_dns4_s = if !adapter.dns_v4_dhcp {
+            adapter.dns_v4_secondary.clone()
+        } else {
+            String::new()
+        };
+        let init_ip6 = if !adapter.dhcp_v6_enabled {
+            adapter.ipv6.clone()
+        } else {
+            String::new()
+        };
+        let init_pre6 = if adapter.prefix_len_v6 > 0 {
+            adapter.prefix_len_v6.to_string()
+        } else {
+            "64".to_string()
+        };
+        let init_gw6 = adapter.gateway_v6.clone();
+        let init_dns6_p = if !adapter.dns_v6_dhcp {
+            adapter.dns_v6_primary.clone()
+        } else {
+            String::new()
+        };
+        let init_dns6_s = if !adapter.dns_v6_dhcp {
+            adapter.dns_v6_secondary.clone()
+        } else {
+            String::new()
+        };
+
+        self.static_ip_input.update(cx, |i, cx| i.set_value(init_ip4, window, cx));
+        self.static_mask_input.update(cx, |i, cx| i.set_value(init_mask, window, cx));
+        self.static_gw_input.update(cx, |i, cx| i.set_value(init_gw4, window, cx));
+        self.net_dns4_primary_input.update(cx, |i, cx| i.set_value(init_dns4_p, window, cx));
+        self.net_dns4_secondary_input.update(cx, |i, cx| i.set_value(init_dns4_s, window, cx));
+        self.net_ipv6_input.update(cx, |i, cx| i.set_value(init_ip6, window, cx));
+        self.net_ipv6_prefix_input.update(cx, |i, cx| i.set_value(init_pre6, window, cx));
+        self.net_ipv6_gw_input.update(cx, |i, cx| i.set_value(init_gw6, window, cx));
+        self.net_dns6_primary_input.update(cx, |i, cx| i.set_value(init_dns6_p, window, cx));
+        self.net_dns6_secondary_input.update(cx, |i, cx| i.set_value(init_dns6_s, window, cx));
+
+        self.net_config_modal = Some(NetConfigModalState {
+            adapter_name: adapter.name.clone(),
+            tab: NetConfigTab::Ip,
+            ip_manual,
+            ipv4_enabled: true,
+            ipv6_enabled: !adapter.dhcp_v6_enabled,
+            dns_manual,
+            dns_ipv4_enabled: true,
+            dns_ipv6_enabled: !adapter.dns_v6_dhcp,
+            doh4_primary: DohMode::Off,
+            doh4_secondary: DohMode::Off,
+            doh6_primary: DohMode::Off,
+            doh6_secondary: DohMode::Off,
+        });
+        cx.notify();
+    }
+
+    pub fn open_default_app_modal(
+        &mut self,
+        label: String,
+        target: &'static str,
+        current_friendly: String,
+        cx: &mut Context<Self>,
+    ) {
+        let t = target.to_string();
+        self.default_app_modal = Some(DefaultAppModalState {
+            label,
+            target: t.clone(),
+            current_friendly,
+            candidates: Vec::new(),
+        });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let cands = cx
+                .background_executor()
+                .spawn(async move { pers_apps_full::query_candidate_apps_for_assoc(&t) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(m) = this.default_app_modal.as_mut() {
+                    m.candidates = cands;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_cursor_scheme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let l = self.lang();
+        if self.cursor_schemes.is_empty() {
+            let (active, is_cust, list) = pers_apps_full::query_cursor_schemes();
+            self.active_cursor_scheme = active.clone();
+            self.a11y_extras.active_cursor_scheme = active;
+            self.a11y_extras.is_custom_cursor_scheme = is_cust;
+            self.cursor_schemes = list;
+        }
+        let items: Vec<PickerItem> = self
+            .cursor_schemes
+            .iter()
+            .map(|c| PickerItem {
+                value: c.name.clone(),
+                label: c.name.clone(),
+                sublabel: if c.is_user {
+                    tr(l, "用户自定义光标方案", "使用者自訂游標方案", "Custom cursor scheme").into()
+                } else {
+                    tr(l, "Windows 系统内置光标", "Windows 系統內建游標", "Built-in Windows scheme").into()
+                },
+            })
+            .collect();
+        let cur = self.active_cursor_scheme.clone();
+        self.open_picker(
+            PickerKind::CursorScheme,
+            tr(l, "选择鼠标光标方案", "選擇滑鼠游標方案", "Select mouse cursor scheme"),
+            cur,
+            items,
+            true,
+            window,
+            cx,
+        );
+    }
+
+    pub fn open_wakeup_signin_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let l = self.lang();
+        let items = vec![
+            PickerItem {
+                value: "1".into(),
+                label: tr(l, "当电脑从睡眠中唤醒时", "當電腦從睡眠中喚醒時", "When PC wakes up from sleep").into(),
+                sublabel: tr(l, "推荐：唤醒后要求密码或 Windows Hello 验证", "建議：喚醒後要求密碼或 Windows Hello 驗證", "Recommended: require sign-in after sleep").into(),
+            },
+            PickerItem {
+                value: "0".into(),
+                label: tr(l, "从不", "永不", "Never").into(),
+                sublabel: tr(l, "睡眠唤醒后直接进入桌面", "睡眠喚醒後直接進入桌面", "Go straight to desktop on wake").into(),
+            },
+        ];
+        let cur = if self.signin_options.wakeup_require_signin { "1" } else { "0" };
+        self.open_picker(
+            PickerKind::WakeupSignin,
+            tr(l, "从睡眠唤醒时的重新登录策略", "從睡眠喚醒時的重新登入原則", "Require sign-in after waking from sleep"),
+            cur,
+            items,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    pub fn start_windows_update_scan(&mut self, cx: &mut Context<Self>) {
+        if self.wu_scan_progress.is_some() {
+            return;
+        }
+        let l = self.lang();
+        if self.windows_update.permanently_disabled {
+            self.toast_err(
+                tr(
+                    l,
+                    "Windows 更新当前处于永久禁用状态，请先点击下方「一键恢复更新」",
+                    "Windows Update 目前處於永久停用狀態，請先點擊下方「一鍵還原更新」",
+                    "Windows Update is permanently disabled; click Restore Updates first",
+                ),
+                cx,
+            );
+            return;
+        }
+        self.wu_scan_progress = Some((
+            tr(
+                l,
+                "正在连接 Windows 更新服务 (WUA) 检查可用更新...",
+                "正在連線 Windows Update 服務 (WUA) 檢查可用更新...",
+                "Connecting to Windows Update Agent (WUA) to scan for updates...",
+            )
+            .into(),
+            20.0,
+        ));
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |this, cx| {
+                let l = this.lang();
+                this.wu_scan_progress = Some((
+                    tr(
+                        l,
+                        "正在查询待下载与待安装的系统及驱动更新，请稍候...",
+                        "正在查詢待下載與待安裝的系統及驅動程式更新，請稍候...",
+                        "Scanning pending system and driver updates, please wait...",
+                    )
+                    .into(),
+                    52.0,
+                ));
+                cx.notify();
+            });
+
+            let scan_res = cx
+                .background_executor()
+                .spawn(async { native_pages::scan_pending_windows_updates() })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                let l = this.lang();
+                this.wu_scan_progress = Some((
+                    tr(
+                        l,
+                        "正在同步刷新近期更新历史与已安装补丁列表...",
+                        "正在同步重新整理近期更新記錄與已安裝修補清單...",
+                        "Refreshing update history and installed KB list...",
+                    )
+                    .into(),
+                    86.0,
+                ));
+                cx.notify();
+            });
+
+            let (hist, kbs) = cx
+                .background_executor()
+                .spawn(async {
+                    (
+                        native_pages::query_update_history(),
+                        security_update_full::query_installed_kbs(),
+                    )
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                let l = this.lang();
+                this.wu_scan_progress = None;
+                this.update_history = hist;
+                this.update_hist_loaded = true;
+                this.update_hist_loading = false;
+                this.update_extras.installed_kbs = kbs;
+                this.kb_list_loaded = true;
+                if let Some(err) = scan_res.error.clone() {
+                    this.wu_scan_result = Some(scan_res);
+                    this.toast_err(err, cx);
+                } else {
+                    let cnt = scan_res.updates.len();
+                    this.wu_scan_result = Some(scan_res);
+                    if cnt == 0 {
+                        this.toast_ok(
+                            tr(l, "检查完成：当前已是最新版本", "檢查完成：目前已是最新版本", "Scan complete: You're up to date"),
+                            cx,
+                        );
+                    } else {
+                        this.toast_ok(
+                            tr_owned(
+                                l,
+                                format!("检查完成：发现 {} 个可用更新", cnt),
+                                format!("檢查完成：發現 {} 個可用更新", cnt),
+                                format!("Scan complete: {} update(s) available", cnt),
+                            ),
+                            cx,
+                        );
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn open_resolution_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let l = self.lang();
         let cur = self
-            .displays
-            .first()
+            .selected_display()
             .map(|d| format!("{}x{}", d.width, d.height))
             .unwrap_or_default();
         let mut seen = std::collections::HashSet::new();
@@ -1620,8 +2131,7 @@ impl SettingsApp {
     pub fn open_refresh_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let l = self.lang();
         let (cw, ch, chz) = self
-            .displays
-            .first()
+            .selected_display()
             .map(|d| (d.width, d.height, d.refresh_hz))
             .unwrap_or((1920, 1080, 60));
         let mut hz_set: Vec<u32> = self
@@ -2108,11 +2618,10 @@ impl SettingsApp {
                 if let Some((ws, hs)) = val.split_once('x') {
                     if let (Ok(w), Ok(h)) = (ws.parse::<u32>(), hs.parse::<u32>()) {
                         let dev = self
-                            .displays
-                            .first()
+                            .selected_display()
                             .map(|d| d.device_name.clone())
                             .unwrap_or_default();
-                        let cur_hz = self.displays.first().map(|d| d.refresh_hz).unwrap_or(60);
+                        let cur_hz = self.selected_display().map(|d| d.refresh_hz).unwrap_or(60);
                         let best_hz = self
                             .display_modes
                             .iter()
@@ -2158,7 +2667,7 @@ impl SettingsApp {
             }
             PickerKind::DisplayRefreshRate => {
                 if let Ok(hz) = val.parse::<u32>() {
-                    if let Some(d) = self.displays.first() {
+                    if let Some(d) = self.selected_display() {
                         let dev = d.device_name.clone();
                         let (w, h) = (d.width, d.height);
                         cx.spawn(async move |this, cx| {
@@ -2308,11 +2817,15 @@ impl SettingsApp {
             }
             PickerKind::DisplayDpiScale => {
                 if let Ok(pct) = val.parse::<u32>() {
+                    let dev = self
+                        .selected_display()
+                        .map(|d| d.device_name.clone())
+                        .unwrap_or_default();
                     self.display_adv.dpi_percent = pct;
                     cx.spawn(async move |this, cx| {
                         let res = cx
                             .background_executor()
-                            .spawn(async move { system_full::set_dpi_scale_percent(pct) })
+                            .spawn(async move { system_full::set_dpi_scale_percent_for(&dev, pct) })
                             .await;
                         let _ = this.update(cx, |this, cx| {
                             let l = this.lang();
@@ -2336,8 +2849,7 @@ impl SettingsApp {
             PickerKind::DisplayOrientation => {
                 if let Ok(o) = val.parse::<u32>() {
                     let dev = self
-                        .displays
-                        .first()
+                        .selected_display()
                         .map(|d| d.device_name.clone())
                         .unwrap_or_default();
                     self.display_adv.orientation = o;
@@ -2589,6 +3101,75 @@ impl SettingsApp {
                     ),
                     cx,
                 );
+            }
+            PickerKind::CursorScheme => {
+                let scheme_name = val.clone();
+                let raw_val = self
+                    .cursor_schemes
+                    .iter()
+                    .find(|c| c.name == scheme_name)
+                    .map(|c| c.values.clone())
+                    .unwrap_or_default();
+                let is_custom = self
+                    .cursor_schemes
+                    .iter()
+                    .find(|c| c.name == scheme_name)
+                    .map(|c| c.is_user)
+                    .unwrap_or(false);
+                self.active_cursor_scheme = scheme_name.clone();
+                self.a11y_extras.active_cursor_scheme = scheme_name.clone();
+                self.a11y_extras.is_custom_cursor_scheme = is_custom;
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    let sn = scheme_name.clone();
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { pers_apps_full::apply_cursor_scheme(&sn, &raw_val) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        let l = this.lang();
+                        match res {
+                            Ok(()) => this.toast_ok(
+                                tr_owned(
+                                    l,
+                                    format!("已切换鼠标光标方案为「{}」", label),
+                                    format!("已切換滑鼠游標方案為「{}」", label),
+                                    format!("Mouse cursor scheme changed to \"{}\"", label),
+                                ),
+                                cx,
+                            ),
+                            Err(e) => this.toast_err(format!("{}", e), cx),
+                        }
+                    });
+                })
+                .detach();
+            }
+            PickerKind::WakeupSignin => {
+                let req = val == "1";
+                self.signin_options.wakeup_require_signin = req;
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { user_media_full::set_wakeup_signin_required(req) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        let l = this.lang();
+                        match res {
+                            Ok(()) => this.toast_ok(
+                                tr_owned(
+                                    l,
+                                    format!("唤醒登录策略已设为「{}」", label),
+                                    format!("喚醒登入原則已設為「{}」", label),
+                                    format!("Wake-up sign-in policy set to \"{}\"", label),
+                                ),
+                                cx,
+                            ),
+                            Err(e) => this.toast_err(format!("{}", e), cx),
+                        }
+                    });
+                })
+                .detach();
             }
         }
     }
@@ -3116,6 +3697,13 @@ impl SettingsApp {
         self.defender_excl_input.update(cx, |i, cx| {
             i.set_placeholder(
                 tr(l, "输入要排除的目录、文件或进程名（如 C:\\Dev）", "輸入要排除的目錄、檔案或處理程序名", "Folder, file, or process name (e.g. C:\\Dev)"),
+                window,
+                cx,
+            );
+        });
+        self.save_theme_name_input.update(cx, |i, cx| {
+            i.set_placeholder(
+                tr(l, "输入自定义主题名称", "輸入自訂佈景主題名稱", "Enter custom theme name"),
                 window,
                 cx,
             );
@@ -3818,15 +4406,15 @@ impl SettingsApp {
                 self.toggle_night_light(next, cx);
             }
             QuickActionKind::ToggleSmoothTaskbar => {
-                let next = !self.smooth.config.replace_taskbar;
-                self.smooth.config.replace_taskbar = next;
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = smooth::set_smooth_bool("general", "replace_taskbar", next);
-                    })
-                    .detach();
+                self.suite_tab = SuiteTab::Smooth;
+                self.navigate(NavPage::ShellSuite, cx);
                 self.toast_ok(
-                    tr(l, "已更新 Smooth 任务栏替换设置", "已更新 Smooth 工作列取代設定", "Updated Smooth taskbar replacement"),
+                    tr(
+                        l,
+                        "为防止覆盖自定义配置，请在 Smooth 应用自身设置中调整任务栏选项",
+                        "為避免覆蓋自訂設定，請於 Smooth 應用程式自身設定中調整工作列選項",
+                        "To protect your custom config, please adjust Smooth taskbar options inside Smooth itself",
+                    ),
                     cx,
                 );
             }
@@ -4023,6 +4611,7 @@ impl Render for SettingsApp {
             h_flex()
                 .id(SharedString::from(format!("nav-{:?}", page)))
                 .relative()
+                .flex_shrink_0()
                 .w_full()
                 .h(px(36.0))
                 .px_2p5()
@@ -4304,10 +4893,18 @@ impl Render for SettingsApp {
                                     )
                                     .child(
                                         div()
-                                            .my(px(7.0))
-                                            .mx_2()
-                                            .h(px(1.0))
-                                            .bg(cx.theme().sidebar_border),
+                                            .flex_shrink_0()
+                                            .h(px(15.0))
+                                            .w_full()
+                                            .px_2()
+                                            .flex()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .h(px(1.0))
+                                                    .bg(cx.theme().sidebar_border),
+                                            ),
                                     )
                                     .children(
                                         NavPage::suite_and_app_pages()
@@ -4373,8 +4970,14 @@ impl Render for SettingsApp {
                 } else if this.show_env_modal {
                     this.show_env_modal = false;
                     cx.notify();
-                } else if this.static_ip_adapter.is_some() {
-                    this.static_ip_adapter = None;
+                } else if this.wifi_connect_ssid.is_some() {
+                    this.wifi_connect_ssid = None;
+                    cx.notify();
+                } else if this.net_config_modal.is_some() {
+                    this.net_config_modal = None;
+                    cx.notify();
+                } else if this.default_app_modal.is_some() {
+                    this.default_app_modal = None;
                     cx.notify();
                 } else if this.change_pwd_user.is_some() {
                     this.change_pwd_user = None;
@@ -4535,8 +5138,14 @@ impl Render for SettingsApp {
         if self.show_env_modal {
             root = root.child(render_env_vars_modal(self, window, cx));
         }
-        if let Some(ad) = self.static_ip_adapter.clone() {
-            root = root.child(render_static_ip_modal(self, &ad, window, cx));
+        if let Some(ssid) = self.wifi_connect_ssid.clone() {
+            root = root.child(render_wifi_connect_modal(self, &ssid, window, cx));
+        }
+        if self.net_config_modal.is_some() {
+            root = root.child(render_net_config_modal(self, window, cx));
+        }
+        if self.default_app_modal.is_some() {
+            root = root.child(render_default_app_modal(self, window, cx));
         }
         if let Some(uname) = self.change_pwd_user.clone() {
             root = root.child(render_change_pwd_modal(self, &uname, window, cx));
@@ -4551,5 +5160,24 @@ impl Render for SettingsApp {
         }
 
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SettingsApp;
+    use rws_core::NavPage;
+
+    #[::core::prelude::v1::test]
+    fn sidebar_nav_item_y_matches_fixed_36px_rows_and_15px_divider() {
+        let win_pages = NavPage::windows_pages();
+        assert_eq!(win_pages.len(), 12);
+        for (i, &p) in win_pages.iter().enumerate() {
+            assert_eq!(SettingsApp::nav_item_y(p), (i as f32) * 38.0);
+        }
+        // 12 * 36px + 11 * 2px = 454px; + 2px gap + 15px divider + 2px gap = 473.0
+        assert_eq!(SettingsApp::nav_item_y(NavPage::ShellSuite), 473.0);
+        assert_eq!(SettingsApp::nav_item_y(NavPage::AppSettings), 511.0);
+        assert_eq!(SettingsApp::nav_item_y(NavPage::AboutApp), 549.0);
     }
 }

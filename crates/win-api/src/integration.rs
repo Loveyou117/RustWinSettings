@@ -31,6 +31,7 @@ const DESKTOP_KEY: &str = r"Control Panel\Desktop";
 
 #[derive(Debug, Clone)]
 pub struct IntegrationState {
+    pub is_elevated: bool,
     pub hotkey_daemon_running: bool,
     pub hotkey_autostart: bool,
     pub app_autostart: bool,
@@ -126,6 +127,16 @@ pub fn stop_hotkey_daemon() -> Result<()> {
     Ok(())
 }
 
+const HOTKEY_TASK_NAME: &str = "RustWinSettingsHotkey";
+
+fn has_elevated_hotkey_task() -> bool {
+    hidden_cmd("schtasks")
+        .args(["/Query", "/TN", HOTKEY_TASK_NAME])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
 pub fn set_hotkey_autostart(enabled: bool) -> Result<()> {
     if enabled {
         let path = daemon_exe_path().ok_or_else(|| {
@@ -134,6 +145,31 @@ pub fn set_hotkey_autostart(enabled: bool) -> Result<()> {
                 rws_core::t_cur("无法定位快捷键守护进程", "無法定位快速鍵背景程式", "Failed to locate hotkey daemon")
             )
         })?;
+        // Prefer an elevated logon Scheduled Task (RunLevel=Highest) when running as Admin
+        // so `rws-hotkey.exe` starts silently elevated and Win+I launches RustWinSettings without UAC spam.
+        if crate::reg::is_current_process_elevated() {
+            let tr_cmd = format!("\"{}\"", path.display());
+            let out = hidden_cmd("schtasks")
+                .args([
+                    "/Create",
+                    "/TN",
+                    HOTKEY_TASK_NAME,
+                    "/SC",
+                    "ONLOGON",
+                    "/RL",
+                    "HIGHEST",
+                    "/TR",
+                    &tr_cmd,
+                    "/F",
+                ])
+                .output();
+            if let Ok(o) = out {
+                if o.status.success() {
+                    let _ = delete_value(Hive::Hkcu, RUN_KEY, HOTKEY_RUN_NAME);
+                    return Ok(());
+                }
+            }
+        }
         write_string(
             Hive::Hkcu,
             RUN_KEY,
@@ -141,6 +177,9 @@ pub fn set_hotkey_autostart(enabled: bool) -> Result<()> {
             &format!("\"{}\"", path.display()),
         )
     } else {
+        let _ = hidden_cmd("schtasks")
+            .args(["/Delete", "/TN", HOTKEY_TASK_NAME, "/F"])
+            .output();
         delete_value(Hive::Hkcu, RUN_KEY, HOTKEY_RUN_NAME)
     }
 }
@@ -305,7 +344,8 @@ pub fn set_wallpaper(path: &str) -> Result<()> {
 }
 
 pub fn query_integration_state() -> IntegrationState {
-    let hotkey_autostart = read_string(Hive::Hkcu, RUN_KEY, HOTKEY_RUN_NAME).is_some();
+    let hotkey_autostart =
+        read_string(Hive::Hkcu, RUN_KEY, HOTKEY_RUN_NAME).is_some() || has_elevated_hotkey_task();
     let app_autostart = read_string(Hive::Hkcu, RUN_KEY, APP_RUN_NAME).is_some();
     let ms_settings_intercepted = read_string(Hive::Hkcu, MS_SETTINGS_CMD, "")
         .map(|s| s.to_lowercase().contains("rustwinsettings"))
@@ -316,6 +356,7 @@ pub fn query_integration_state() -> IntegrationState {
     let daemon_exe_exists = daemon_exe_path().map(|p| p.exists()).unwrap_or(false);
 
     IntegrationState {
+        is_elevated: crate::reg::is_current_process_elevated(),
         hotkey_daemon_running: is_hotkey_daemon_running(),
         hotkey_autostart,
         app_autostart,

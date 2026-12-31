@@ -1,7 +1,8 @@
 use crate::app::{ConfirmAction, SettingsApp};
 use crate::ui::{
-    card, danger_action_button, loading_box, page_header, primary_action_button, progress_banner,
-    section_title, setting_row, status_pill, subtle_action_button, switch_row,
+    DROPDOWN_W, card, danger_action_button, dropdown_trigger, loading_box, page_header,
+    primary_action_button, progress_banner, section_title, setting_row, status_pill,
+    subtle_action_button, switch_row,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -379,31 +380,91 @@ pub fn render(
         )
         .child(section_title(tr(lang, "本机用户账户", "本機使用者帳戶", "Local User Accounts"), cx))
         .child(users_section)
-        .child(section_title(tr(lang, "添加账户与登录安全", "新增帳戶與登入安全性", "Add Account & Sign-in Security"), cx))
+        .child(section_title(tr(lang, "登录选项与安全策略", "登入選項與安全性原則", "Sign-in Options & Security"), cx))
         .child(
             card(cx)
                 .child(setting_row(
-                    tr(lang, "创建本地用户账户", "建立本機使用者帳戶", "Create Local User Account"),
-                    tr(
+                    tr(lang, "账户登录密码", "帳戶登入密碼", "Account password"),
+                    tr_owned(
                         lang,
-                        "弹出配置窗口输入用户名、密码，并自由指定为「标准用户」或「管理员」",
-                        "彈出設定視窗輸入使用者名稱與密碼，並自由指定為「標準使用者」或「管理員」",
-                        "Open a dialog to set username, optional password, and Standard or Admin role",
+                        format!("当前登录账户：{} · 直接修改或清除本地登录密码", app.sys_info.user_name),
+                        format!("目前登入帳戶：{} · 直接變更或清除本機登入密碼", app.sys_info.user_name),
+                        format!("Current account: {} · Change or clear local Windows password", app.sys_info.user_name),
                     ),
-                    primary_action_button(
-                        "acc-open-create-modal",
-                        tr(lang, "创建本地账户", "建立本機帳戶", "Create Account"),
-                        Some(IconName::User),
+                    subtle_action_button(
+                        "acc-curr-pwd",
+                        tr(lang, "更改密码", "變更密碼", "Change password"),
+                        Some(IconName::Lock),
                         cx,
                         cx.listener(|this, _, window, cx| {
-                            this.create_user_is_admin = false;
-                            this.new_user_name_input
-                                .update(cx, |i, cx| i.set_value("", window, cx));
-                            this.new_user_pwd_input
-                                .update(cx, |i, cx| i.set_value("", window, cx));
-                            this.show_create_user_modal = true;
-                            this.new_user_name_input.update(cx, |i, cx| i.focus(window, cx));
+                            this.change_pwd_user = Some(this.sys_info.user_name.clone());
+                            this.change_pwd_input
+                                .update(cx, |inp, cx| inp.set_value("", window, cx));
+                            this.change_pwd_input.update(cx, |inp, cx| inp.focus(window, cx));
                             cx.notify();
+                        }),
+                    ),
+                    false,
+                    cx,
+                ))
+                .child(switch_row(
+                    "acc-hello-only",
+                    tr(lang, "提高安全性：仅允许 Windows Hello 登录", "提高安全性：僅允許 Windows Hello 登入", "For improved security, only allow Windows Hello sign-in"),
+                    tr(
+                        lang,
+                        "开启后要求此设备上的 Microsoft 账户优先使用 PIN、指纹或人脸等无密码方式登录",
+                        "開啟後要求此裝置上的 Microsoft 帳戶優先使用 PIN、指紋或臉部等無密碼方式登入",
+                        "Require passwordless Windows Hello (PIN / biometrics) for Microsoft accounts on this device",
+                    ),
+                    app.signin_options.passwordless_hello_only,
+                    false,
+                    cx,
+                    cx.listener(|this, checked: &bool, _, cx| {
+                        let v = *checked;
+                        let prev = this.signin_options.passwordless_hello_only;
+                        this.signin_options.passwordless_hello_only = v;
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            let res = cx
+                                .background_executor()
+                                .spawn(async move { user_media_full::set_passwordless_hello_only(v) })
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                let l = this.lang();
+                                match res {
+                                    Ok(()) => this.toast_ok(
+                                        tr(l, "已更新 Windows Hello 登录安全策略", "已更新 Windows Hello 登入安全性原則", "Windows Hello sign-in policy updated"),
+                                        cx,
+                                    ),
+                                    Err(e) => {
+                                        this.signin_options.passwordless_hello_only = prev;
+                                        this.toast_err(format!("{}", e), cx);
+                                    }
+                                }
+                            });
+                        })
+                        .detach();
+                    }),
+                ))
+                .child(setting_row(
+                    tr(lang, "如果你已离开，Windows 应在何时要求你重新登录", "如果您已離開，Windows 應在何時要求重新登入", "If you've been away, when should Windows require you to sign in again"),
+                    tr(
+                        lang,
+                        "控制电脑从睡眠状态唤醒后是否需要输入密码或 PIN 重新验证身份",
+                        "控制電腦從睡眠狀態喚醒後是否需要輸入密碼或 PIN 重新驗證身分",
+                        "Choose whether Windows asks for sign-in when waking from sleep",
+                    ),
+                    dropdown_trigger(
+                        "acc-wakeup-signin-dd",
+                        if app.signin_options.wakeup_require_signin {
+                            tr(lang, "当电脑从睡眠中唤醒时", "當電腦從睡眠中喚醒時", "When PC wakes up from sleep")
+                        } else {
+                            tr(lang, "从不", "永不", "Never")
+                        },
+                        DROPDOWN_W,
+                        cx,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_wakeup_signin_picker(window, cx);
                         }),
                     ),
                     false,
@@ -437,21 +498,21 @@ pub fn render(
                     }),
                 ))
                 .child(setting_row(
-                    tr(lang, "Windows Hello PIN 与自动登录", "Windows Hello PIN 與自動登入", "Windows Hello PIN & Auto-logon"),
+                    tr(lang, "Windows Hello PIN 与自动登录（netplwiz）", "Windows Hello PIN 與自動登入（netplwiz）", "Windows Hello PIN & Auto-logon (netplwiz)"),
                     tr_owned(
                         lang,
                         format!(
-                            "Windows Hello：{} · 自动登录：{}",
+                            "Windows Hello：{} · 自动登录：{} · 以管理员权限安全打开用户账户控制台",
                             if app.signin_options.hello_pin_configured { "已配置" } else { "未配置" },
                             if app.signin_options.auto_logon_enabled { "已开启" } else { "未开启" }
                         ),
                         format!(
-                            "Windows Hello：{} · 自動登入：{}",
+                            "Windows Hello：{} · 自動登入：{} · 以管理員權限開啟使用者帳戶主控台",
                             if app.signin_options.hello_pin_configured { "已設定" } else { "未設定" },
                             if app.signin_options.auto_logon_enabled { "已開啟" } else { "未開啟" }
                         ),
                         format!(
-                            "Windows Hello: {} · Auto-logon: {}",
+                            "Windows Hello: {} · Auto-logon: {} · Opens elevated User Accounts control",
                             if app.signin_options.hello_pin_configured { "Configured" } else { "Not set" },
                             if app.signin_options.auto_logon_enabled { "Enabled" } else { "Off" }
                         ),
@@ -465,6 +526,37 @@ pub fn render(
                             if let Err(e) = user_media_full::launch_netplwiz() {
                                 this.toast_err(format!("{}", e), cx);
                             }
+                        }),
+                    ),
+                    true,
+                    cx,
+                )),
+        )
+        .child(section_title(tr(lang, "添加账户与组织接入", "新增帳戶與組織存取", "Add Account & Work or School"), cx))
+        .child(
+            card(cx)
+                .child(setting_row(
+                    tr(lang, "创建本地用户账户", "建立本機使用者帳戶", "Create Local User Account"),
+                    tr(
+                        lang,
+                        "弹出配置窗口输入用户名、密码，并自由指定为「标准用户」或「管理员」",
+                        "彈出設定視窗輸入使用者名稱與密碼，並自由指定為「標準使用者」或「管理員」",
+                        "Open a dialog to set username, optional password, and Standard or Admin role",
+                    ),
+                    primary_action_button(
+                        "acc-open-create-modal",
+                        tr(lang, "创建本地账户", "建立本機帳戶", "Create Account"),
+                        Some(IconName::User),
+                        cx,
+                        cx.listener(|this, _, window, cx| {
+                            this.create_user_is_admin = false;
+                            this.new_user_name_input
+                                .update(cx, |i, cx| i.set_value("", window, cx));
+                            this.new_user_pwd_input
+                                .update(cx, |i, cx| i.set_value("", window, cx));
+                            this.show_create_user_modal = true;
+                            this.new_user_name_input.update(cx, |i, cx| i.focus(window, cx));
+                            cx.notify();
                         }),
                     ),
                     false,

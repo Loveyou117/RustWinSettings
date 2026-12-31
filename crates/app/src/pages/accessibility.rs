@@ -1,12 +1,14 @@
 use crate::app::SettingsApp;
 use crate::ui::{
     card, color_swatch, page_header, section_title, segmented_options, setting_row, status_pill,
-    switch_row,
+    subtle_action_button, switch_row,
 };
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme, Icon, StyledExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rws_core::{NavPage, tr, tr_owned};
-use rws_win_api::{accessibility, native_pages, user_media_full};
+use rws_win_api::{accessibility, native_pages, pers_apps_full, user_media_full};
 
 pub fn render(
     app: &mut SettingsApp,
@@ -204,6 +206,101 @@ pub fn render(
                     false,
                     cx,
                 ))
+                .when(app.a11y_extras.is_custom_cursor_scheme, |c| {
+                    let scheme_name = app.a11y_extras.active_cursor_scheme.clone();
+                    c.child(
+                        h_flex()
+                            .w_full()
+                            .px_4()
+                            .py_3()
+                            .bg(cx.theme().warning.opacity(0.10))
+                            .border_b_1()
+                            .border_color(cx.theme().warning.opacity(0.32))
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .child(
+                                        Icon::new(IconName::TriangleAlert)
+                                            .size(px(16.0))
+                                            .text_color(cx.theme().warning),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(tr_owned(
+                                                        lang,
+                                                        format!("检测到自定义鼠标光标方案「{}」", scheme_name),
+                                                        format!("偵測到自訂滑鼠游標方案「{}」", scheme_name),
+                                                        format!("Custom cursor scheme \"{}\" is active", scheme_name),
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(tr(
+                                                        lang,
+                                                        "第三方或非默认光标会覆盖 Windows 的指针样式（白色/黑色/反色/彩色）设置；如需生效请先恢复 Windows 默认光标。",
+                                                        "第三方或非預設游標會覆蓋 Windows 的指標樣式設定；如需生效請先還原 Windows 預設游標。",
+                                                        "Custom cursor files override Windows pointer styles (White/Black/Inverted/Custom). Restore default cursors to use pointer styles.",
+                                                    )),
+                                            ),
+                                    ),
+                            )
+                            .child(subtle_action_button(
+                                "a11y-restore-default-cursor",
+                                tr(lang, "恢复默认光标", "還原預設游標", "Restore Default"),
+                                Some(IconName::RotateCcw),
+                                cx,
+                                cx.listener(|_this, _, _, cx| {
+                                    cx.spawn(async move |this, cx| {
+                                        let res = cx
+                                            .background_executor()
+                                            .spawn(async {
+                                                pers_apps_full::apply_cursor_scheme("Windows 默认", "")
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            let l = this.lang();
+                                            match res {
+                                                Ok(()) => {
+                                                    this.a11y_extras.is_custom_cursor_scheme = false;
+                                                    this.a11y_extras.active_cursor_scheme =
+                                                        "Windows 默认".into();
+                                                    this.active_cursor_scheme =
+                                                        "Windows 默认".into();
+                                                    this.toast_ok(
+                                                        tr(
+                                                            l,
+                                                            "已恢复 Windows 默认鼠标光标，现在可以自由切换指针样式",
+                                                            "已還原 Windows 預設滑鼠游標，現在可自由切換指標樣式",
+                                                            "Restored default Windows cursors; pointer styles are now active",
+                                                        ),
+                                                        cx,
+                                                    );
+                                                }
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            )),
+                    )
+                })
                 .child(setting_row(
                     tr(lang, "鼠标指针样式", "滑鼠指標樣式", "Mouse pointer style"),
                     tr(
@@ -228,6 +325,8 @@ pub fn render(
                             e_cstyle.update(app_cx, |this, cx| {
                                 this.a11y_extras.cursor_style = st;
                                 let rgb = this.a11y_extras.cursor_color_rgb;
+                                let custom_active = this.a11y_extras.is_custom_cursor_scheme;
+                                let custom_name = this.a11y_extras.active_cursor_scheme.clone();
                                 cx.notify();
                                 cx.spawn(async move |this, cx| {
                                     let res = cx
@@ -239,10 +338,24 @@ pub fn render(
                                     let _ = this.update(cx, |this, cx| {
                                         let l = this.lang();
                                         match res {
-                                            Ok(()) => this.toast_ok(
-                                                tr(l, "鼠标指针样式已更新", "滑鼠指標樣式已更新", "Mouse pointer style updated"),
-                                                cx,
-                                            ),
+                                            Ok(()) => {
+                                                if custom_active {
+                                                    this.toast_ok(
+                                                        tr_owned(
+                                                            l,
+                                                            format!("已保存指针样式，但当前正在使用自定义光标「{}」，点击上方「恢复默认光标」后立即生效", custom_name),
+                                                            format!("已儲存指標樣式，但目前正使用自訂游標「{}」，點擊上方「還原預設游標」後立即生效", custom_name),
+                                                            format!("Saved style, but custom cursor \"{}\" overrides it. Click Restore Default above.", custom_name),
+                                                        ),
+                                                        cx,
+                                                    );
+                                                } else {
+                                                    this.toast_ok(
+                                                        tr(l, "鼠标指针样式已更新", "滑鼠指標樣式已更新", "Mouse pointer style updated"),
+                                                        cx,
+                                                    );
+                                                }
+                                            }
                                             Err(e) => this.toast_err(format!("{}", e), cx),
                                         }
                                     });
@@ -279,6 +392,8 @@ pub fn render(
                                 cx.listener(move |this, _, _, cx| {
                                     this.a11y_extras.cursor_style = 3;
                                     this.a11y_extras.cursor_color_rgb = (r, g, b);
+                                    let custom_active = this.a11y_extras.is_custom_cursor_scheme;
+                                    let custom_name = this.a11y_extras.active_cursor_scheme.clone();
                                     cx.notify();
                                     cx.spawn(async move |this, cx| {
                                         let res = cx
@@ -290,15 +405,29 @@ pub fn render(
                                         let _ = this.update(cx, |this, cx| {
                                             let l = this.lang();
                                             match res {
-                                                Ok(()) => this.toast_ok(
-                                                    tr_owned(
-                                                        l,
-                                                        format!("鼠标指针颜色已设为「{}」", lbl),
-                                                        format!("滑鼠指標顏色已設為「{}」", lbl),
-                                                        format!("Pointer color set to \"{}\"", lbl),
-                                                    ),
-                                                    cx,
-                                                ),
+                                                Ok(()) => {
+                                                    if custom_active {
+                                                        this.toast_ok(
+                                                            tr_owned(
+                                                                l,
+                                                                format!("指针高亮色已设为「{}」，因自定义光标「{}」生效中，恢复默认光标后可见", lbl, custom_name),
+                                                                format!("指標醒目色已設為「{}」，因自訂游標「{}」生效中，還原預設游標後可見", lbl, custom_name),
+                                                                format!("Color set to \"{}\", overridden by custom cursor \"{}\"", lbl, custom_name),
+                                                            ),
+                                                            cx,
+                                                        );
+                                                    } else {
+                                                        this.toast_ok(
+                                                            tr_owned(
+                                                                l,
+                                                                format!("鼠标指针颜色已设为「{}」", lbl),
+                                                                format!("滑鼠指標顏色已設為「{}」", lbl),
+                                                                format!("Pointer color set to \"{}\"", lbl),
+                                                            ),
+                                                            cx,
+                                                        );
+                                                    }
+                                                }
                                                 Err(e) => this.toast_err(format!("{}", e), cx),
                                             }
                                         });

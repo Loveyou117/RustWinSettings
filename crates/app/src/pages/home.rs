@@ -346,10 +346,8 @@ pub fn render(
                     app.smooth.installed,
                     app.smooth.process.running,
                     app.smooth.process.total_mem_mb,
-                    if !app.smooth.config.tool_settings.is_empty() {
-                        tr(lang, "已关联本设置", "已關聯本設定", "Linked").into()
-                    } else if app.smooth.installed {
-                        tr(lang, "已安装", "已安裝", "Installed").into()
+                    if app.smooth.installed {
+                        tr(lang, "已安装 · 独立配置", "已安裝 · 獨立設定", "Installed").into()
                     } else {
                         tr(lang, "可一键部署", "可一鍵部署", "1-Click Deploy").into()
                     },
@@ -491,9 +489,9 @@ pub fn render(
                     tr(lang, "系统接管与桌面套件", "系統接管與桌面套件", "System Takeover & Desktop Suite"),
                     tr(
                         lang,
-                        "管理 Win + I 快捷键接管并安装或配置 Argus、Arke、Smooth",
-                        "管理 Win + I 快捷鍵接管並安裝或設定 Argus、Arke、Smooth",
-                        "Manage Win + I takeover and install or tune Argus, Arke, and Smooth",
+                        "管理 Win + I 快捷键接管，检测并一键安装 Argus、Arke、Smooth",
+                        "管理 Win + I 快捷鍵接管，偵測並一鍵安裝 Argus、Arke、Smooth",
+                        "Manage Win + I takeover and detect or install Argus, Arke, and Smooth",
                     ),
                     false,
                     cx,
