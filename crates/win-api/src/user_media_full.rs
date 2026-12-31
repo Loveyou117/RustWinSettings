@@ -182,6 +182,12 @@ pub fn launch_netplwiz() -> Result<()> {
     }
 }
 
+/// Opens Windows's native Sign-in Options / Windows Hello PIN setup directly via
+/// `IApplicationActivationManager` (bypassing any `ms-settings:` protocol override!).
+pub fn launch_windows_hello_pin_setup() -> Result<()> {
+    crate::pers_apps_full::open_native_settings_page("page=SettingsPageSignInOptions")
+}
+
 // ============================================================================
 // 37–39. Time & Language: Auto Timezone, Auto DST, Custom NTP, Region/Country
 // ============================================================================

@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "0.1.2"
+  #define MyAppVersion "0.1.3"
 #endif
 #ifndef MyAppOutputDir
   #define MyAppOutputDir "..\dist\v" + MyAppVersion
@@ -88,7 +88,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=none"; Flags: runhidden waituntilterminated; Tasks: takeover_none
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=hotkey"; Flags: runhidden waituntilterminated; Tasks: takeover_hotkey
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=full"; Flags: runhidden waituntilterminated; Tasks: takeover_full
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-settings"; Flags: runhidden; RunOnceId: "RestoreDefaultSettings"

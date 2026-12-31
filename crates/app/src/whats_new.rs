@@ -138,8 +138,7 @@ pub fn render_whats_new(
                 .child(
                     div()
                         .relative()
-                        .flex_1()
-                        .min_h_0()
+                        .h(px(470.0))
                         .w_full()
                         .overflow_hidden()
                         .child(

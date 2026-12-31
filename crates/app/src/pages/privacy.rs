@@ -6,6 +6,7 @@ use crate::ui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, StyledExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rws_core::{NavPage, ResolvedLang, tr, tr_owned};
 use rws_win_api::{advanced, native_pages, privacy_update, security_update_full};
@@ -466,11 +467,11 @@ pub fn render(
             ex_card
         })
         .child(section_title(
-            tr(lang, "设备安全、内核隔离、UAC 与 BitLocker", "裝置安全性、核心隔離、UAC 與 BitLocker", "Device Security, Core Isolation, UAC & BitLocker"),
+            tr(lang, "设备安全、内核隔离与 UAC", "裝置安全性、核心隔離與 UAC", "Device Security, Core Isolation & UAC"),
             cx,
         ))
-        .child({
-            let mut sec_card = card(cx)
+        .child(
+            card(cx)
                 .child(switch_row(
                     "priv-hvci",
                     tr(lang, "内核隔离：内存完整性 (HVCI)", "核心隔離：記憶體完整性 (HVCI)", "Core Isolation: Memory Integrity (HVCI)"),
@@ -569,7 +570,7 @@ pub fn render(
                         "Periodically report device location to locate or lock a lost PC",
                     ),
                     sx.find_my_device,
-                    sx.bitlocker_volumes.is_empty() && app.bitlocker_recovery_key.is_none(),
+                    true,
                     cx,
                     cx.listener(|this, checked: &bool, _, cx| {
                         let en = *checked;
@@ -595,18 +596,45 @@ pub fn render(
                         })
                         .detach();
                     }),
+                )),
+        )
+        .child(section_title(
+            tr(lang, "BitLocker 驱动器加密", "BitLocker 磁碟機加密", "BitLocker Drive Encryption"),
+            cx,
+        ))
+        .child({
+            let mut bl_card = card(cx);
+            if let Some(busy_msg) = app.bitlocker_busy.as_ref() {
+                bl_card = bl_card.child(crate::ui::progress_banner(
+                    tr(lang, "正在执行 BitLocker 驱动器加密/解密操作", "正在執行 BitLocker 磁碟機加密/解密", "Updating BitLocker Drive Encryption"),
+                    busy_msg.clone(),
+                    55.0,
+                    cx,
                 ));
-
+            }
             let blen = sx.bitlocker_volumes.len();
+            if blen == 0 {
+                bl_card = bl_card.child(setting_row(
+                    tr(lang, "未检测到支持 BitLocker 的驱动器分区", "未偵測到支援 BitLocker 的磁碟區", "No BitLocker-capable drives detected"),
+                    tr(lang, "当前系统版本或磁盘分区不支持 BitLocker 驱动器加密", "目前系統版本或磁碟區不支援 BitLocker 加密", "Current Windows edition or volumes do not expose BitLocker"),
+                    div(),
+                    true,
+                    cx,
+                ));
+            }
             for (i, vol) in sx.bitlocker_volumes.iter().enumerate() {
-                let drv = vol.drive.clone();
+                let drv_toggle = vol.drive.clone();
+                let drv_key = vol.drive.clone();
+                let is_encrypted = vol.protection_on
+                    || vol.status_text.to_lowercase().contains("encrypted")
+                    || vol.status_text.to_lowercase().contains("encryptioninprogress");
                 let is_last = i + 1 == blen && app.bitlocker_recovery_key.is_none();
-                sec_card = sec_card.child(setting_row(
+                bl_card = bl_card.child(setting_row(
                     tr_owned(
                         lang,
-                        format!("BitLocker 驱动器加密（{}）", vol.drive),
-                        format!("BitLocker 磁碟機加密（{}）", vol.drive),
-                        format!("BitLocker Drive Encryption ({})", vol.drive),
+                        format!("驱动器 {}", vol.drive),
+                        format!("磁碟機 {}", vol.drive),
+                        format!("Drive {}", vol.drive),
                     ),
                     tr_owned(
                         lang,
@@ -618,52 +646,135 @@ pub fn render(
                         .gap_2()
                         .items_center()
                         .child(status_pill(
-                            if vol.protection_on {
-                                tr(lang, "已加密保护", "已加密保護", "Protected")
+                            if is_encrypted {
+                                tr(lang, "已开启加密", "已開啟加密", "Encrypted")
                             } else {
-                                tr(lang, "未开启加密", "未開啟加密", "Unencrypted")
+                                tr(lang, "未开启加密", "未開啟加密", "Off")
                             },
-                            vol.protection_on,
+                            is_encrypted,
                             cx,
                         ))
-                        .child(subtle_action_button(
-                            SharedString::from(format!("priv-bl-key-{}", i)),
-                            tr(lang, "查看恢复密钥", "檢視復原金鑰", "Recovery Key"),
-                            Some(IconName::Lock),
-                            cx,
-                            cx.listener(move |_this, _, _, cx| {
-                                let d = drv.clone();
-                                cx.spawn(async move |this, cx| {
-                                    let d2 = d.clone();
-                                    let res = cx
-                                        .background_executor()
-                                        .spawn(async move {
-                                            security_update_full::query_bitlocker_recovery_key(&d2)
-                                        })
-                                        .await;
-                                    let _ = this.update(cx, |this, cx| {
-                                        let l = this.lang();
-                                        match res {
-                                            Ok(key) => {
-                                                this.bitlocker_recovery_key = Some((d, key));
-                                                this.toast_ok(
-                                                    tr(l, "已读取 BitLocker 恢复密钥", "已讀取 BitLocker 復原金鑰", "BitLocker recovery key loaded"),
-                                                    cx,
-                                                );
+                        .child(if is_encrypted {
+                            danger_action_button(
+                                SharedString::from(format!("priv-bl-off-{}", i)),
+                                tr(lang, "关闭 BitLocker", "關閉 BitLocker", "Turn Off"),
+                                Some(IconName::Shield),
+                                cx,
+                                cx.listener(move |this, _, _, cx| {
+                                    if this.bitlocker_busy.is_some() {
+                                        return;
+                                    }
+                                    let d = drv_toggle.clone();
+                                    let l = this.lang();
+                                    this.bitlocker_busy = Some(tr_owned(
+                                        l,
+                                        format!("正在关闭并解密驱动器 {}...", d),
+                                        format!("正在關閉並解密磁碟機 {}...", d),
+                                        format!("Turning off BitLocker on {}...", d),
+                                    ));
+                                    cx.notify();
+                                    cx.spawn(async move |this, cx| {
+                                        let (res, vols) = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                let r = security_update_full::disable_bitlocker_drive(&d);
+                                                (r, security_update_full::query_bitlocker_volumes())
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.bitlocker_busy = None;
+                                            this.security_extras.bitlocker_volumes = vols;
+                                            match res {
+                                                Ok(m) => this.toast_ok(m, cx),
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
                                             }
-                                            Err(e) => this.toast_err(format!("{}", e), cx),
-                                        }
-                                    });
-                                })
-                                .detach();
-                            }),
-                        )),
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            )
+                            .into_any_element()
+                        } else {
+                            primary_action_button(
+                                SharedString::from(format!("priv-bl-on-{}", i)),
+                                tr(lang, "开启 BitLocker", "開啟 BitLocker", "Turn On"),
+                                Some(IconName::Lock),
+                                cx,
+                                cx.listener(move |this, _, _, cx| {
+                                    if this.bitlocker_busy.is_some() {
+                                        return;
+                                    }
+                                    let d = drv_toggle.clone();
+                                    let l = this.lang();
+                                    this.bitlocker_busy = Some(tr_owned(
+                                        l,
+                                        format!("正在为驱动器 {} 启用 BitLocker 加密并生成恢复密钥...", d),
+                                        format!("正在為磁碟機 {} 啟用 BitLocker 加密並產生復原金鑰...", d),
+                                        format!("Enabling BitLocker on {} and generating recovery key...", d),
+                                    ));
+                                    cx.notify();
+                                    cx.spawn(async move |this, cx| {
+                                        let (res, vols) = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                let r = security_update_full::enable_bitlocker_drive(&d);
+                                                (r, security_update_full::query_bitlocker_volumes())
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.bitlocker_busy = None;
+                                            this.security_extras.bitlocker_volumes = vols;
+                                            match res {
+                                                Ok(m) => this.toast_ok(m, cx),
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            )
+                            .into_any_element()
+                        })
+                        .when(is_encrypted, |row| {
+                            row.child(subtle_action_button(
+                                SharedString::from(format!("priv-bl-key-{}", i)),
+                                tr(lang, "查看恢复密钥", "檢視復原金鑰", "Recovery Key"),
+                                Some(IconName::Lock),
+                                cx,
+                                cx.listener(move |_this, _, _, cx| {
+                                    let d = drv_key.clone();
+                                    cx.spawn(async move |this, cx| {
+                                        let d2 = d.clone();
+                                        let res = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                security_update_full::query_bitlocker_recovery_key(&d2)
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            let l = this.lang();
+                                            match res {
+                                                Ok(key) => {
+                                                    this.bitlocker_recovery_key = Some((d, key));
+                                                    this.toast_ok(
+                                                        tr(l, "已读取 BitLocker 恢复密钥", "已讀取 BitLocker 復原金鑰", "BitLocker recovery key loaded"),
+                                                        cx,
+                                                    );
+                                                }
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            ))
+                        }),
                     is_last,
                     cx,
                 ));
             }
             if let Some((drv, key)) = &app.bitlocker_recovery_key {
-                sec_card = sec_card.child(setting_row(
+                bl_card = bl_card.child(setting_row(
                     tr_owned(
                         lang,
                         format!("BitLocker 恢复密钥（{}）", drv),
@@ -680,7 +791,7 @@ pub fn render(
                     cx,
                 ));
             }
-            sec_card
+            bl_card
         })
         .child(section_title(tr(lang, "Windows 防火墙", "Windows 防火牆", "Windows Firewall"), cx))
         .child(

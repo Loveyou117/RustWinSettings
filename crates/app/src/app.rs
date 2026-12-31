@@ -43,7 +43,8 @@ use rws_win_api::{
     MsixAppInfo, NetworkExtrasState, NetworkState, NotifAndShareState, OptionalFeatureItem,
     PersonalizationExtrasState, PersonalizationState, PowerExtrasState, PowerState, PowerTimeouts,
     PrivacySecurityState, ScannedBluetoothDevice, SecurityExtrasState, ServiceInfo,
-    SignInOptionsState, SoundExtrasState, StartupItem, StorageCategoryItem, SystemExtrasState,
+    SignInOptionsState, SoundExtrasState, SoundSchemeItem, StartupItem, StorageCategoryItem,
+    SystemExtrasState,
     SystemInfo, TimeLangExtrasState, TimeLanguageState, TimezoneOption, TouchpadSettings,
     UpdateExtrasState, UpdateHistoryItem, VpnEntry, WifiNetworkInfo, WindowsCapabilities,
     WindowsThemeItem, WindowsUpdateState, WuScanResult, accessibility, accounts_time, advanced,
@@ -154,6 +155,7 @@ pub enum PickerKind {
     AppLanguage,
     ToastDuration,
     CursorScheme,
+    SoundScheme,
     WakeupSignin,
 }
 
@@ -291,6 +293,7 @@ pub struct SettingsApp {
     pub active_page: NavPage,
     pub prev_page: NavPage,
     pub nav_anim_epoch: u64,
+    pub nav_anim_active: bool,
     pub system_tab: SystemTab,
     pub suite_tab: SuiteTab,
     pub apps_tab: AppsTab,
@@ -324,6 +327,7 @@ pub struct SettingsApp {
     pub uninstall_progress: Option<(String, String, f64)>,
     pub optional_feature_busy: Option<String>,
     pub kb_uninstalling: Option<String>,
+    pub bitlocker_busy: Option<String>,
     pub wu_scan_progress: Option<(String, f64)>,
     pub wu_scan_result: Option<WuScanResult>,
 
@@ -356,6 +360,7 @@ pub struct SettingsApp {
     pub net_dns6_primary_input: Entity<InputState>,
     pub net_dns6_secondary_input: Entity<InputState>,
     pub save_theme_name_input: Entity<InputState>,
+    pub custom_dpi_input: Entity<InputState>,
     pub slideshow_folder_input: Entity<InputState>,
     pub change_pwd_input: Entity<InputState>,
     pub ntp_server_input: Entity<InputState>,
@@ -385,11 +390,13 @@ pub struct SettingsApp {
     pub display_draft_positions: Option<Vec<(String, i32, i32)>>,
     pub display_modes: Vec<DisplayModeOption>,
     pub display_adv: DisplayAdvancedState,
+    pub display_topology: String,
     pub night_light_on: bool,
     pub night_light_strength: u32,
     pub brightness_percent: u32,
     pub audio: AudioState,
     pub sound_extras: SoundExtrasState,
+    pub sound_schemes: Vec<SoundSchemeItem>,
     pub audio_outputs: Vec<AudioEndpointInfo>,
     pub audio_inputs: Vec<AudioEndpointInfo>,
     pub audio_sessions: Vec<AppAudioSession>,
@@ -718,6 +725,11 @@ impl SettingsApp {
                 "Enter custom theme name",
             ))
         });
+        let custom_dpi_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("100–500")
+                .default_value("125")
+        });
         let ss_init = pers_extras.slideshow_folder.clone();
         let slideshow_folder_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -980,7 +992,7 @@ impl SettingsApp {
 
         // Background async hydration immediately after first paint
         cx.spawn_in(window, async move |this, cx| {
-            let (displays, modes, disp_adv, audio, outs, ins, sessions, power, timeouts, drives, net, startups, argus_s, arke_s) = cx
+            let (displays, modes, disp_adv, disp_topo, audio, outs, ins, sessions, power, timeouts, drives, net, startups, argus_s, arke_s) = cx
                 .background_executor()
                 .spawn(async {
                     let disps = system::query_displays();
@@ -990,12 +1002,14 @@ impl SettingsApp {
                         .map(|d| display_ext::query_display_modes(&d.device_name))
                         .unwrap_or_default();
                     let disp_adv = system_full::query_display_advanced(primary_dev);
+                    let disp_topo = system_full::query_multi_display_topology();
                     let (outs, ins) = audio_ext::query_audio_endpoints();
                     let sessions = audio_ext::query_app_audio_sessions();
                     (
                         disps,
                         modes,
                         disp_adv,
+                        disp_topo,
                         system::query_audio_state(),
                         outs,
                         ins,
@@ -1014,9 +1028,12 @@ impl SettingsApp {
             let _ = this.update_in(cx, |this, window, cx| {
                 let vol = audio.volume_percent as f32;
                 let proxy_srv = net.proxy_server.clone();
+                let init_dpi_s = disp_adv.dpi_percent.to_string();
                 this.displays = displays;
                 this.display_modes = modes;
                 this.display_adv = disp_adv;
+                this.display_topology = disp_topo;
+                this.custom_dpi_input.update(cx, |i, cx| i.set_value(init_dpi_s, window, cx));
                 this.audio = audio;
                 this.audio_outputs = outs;
                 this.audio_inputs = ins;
@@ -1035,8 +1052,8 @@ impl SettingsApp {
                 cx.notify();
             });
 
-            // Phase 2: silent background pre-warming of remaining pages + full timezone, keyboard, themes & cursors!
-            let (temp_stats, argus_bytes, arke_bytes, users, fonts, all_tzs, all_kbds, dev_ex, net_ex, snd_ex, a11y_ex, win_themes, cur_schemes) = cx
+            // Phase 2: silent background pre-warming of remaining pages + full timezone, keyboard, themes, sounds & cursors!
+            let (temp_stats, argus_bytes, arke_bytes, users, fonts, all_tzs, all_kbds, dev_ex, net_ex, snd_ex, snd_schemes, a11y_ex, win_themes, cur_schemes) = cx
                 .background_executor()
                 .spawn(async {
                     (
@@ -1050,6 +1067,7 @@ impl SettingsApp {
                         net_dev_full::query_devices_extras(),
                         net_dev_full::query_network_extras(),
                         system_full::query_sound_extras(),
+                        system_full::query_sound_schemes(),
                         user_media_full::query_a11y_extras(),
                         pers_apps_full::query_windows_themes(),
                         pers_apps_full::query_cursor_schemes(),
@@ -1066,6 +1084,7 @@ impl SettingsApp {
                 this.devices_extras = dev_ex;
                 let mic_v = snd_ex.input_volume_percent as f32;
                 this.sound_extras = snd_ex;
+                this.sound_schemes = snd_schemes;
                 this.mic_volume_slider.update(cx, |s, cx| s.set_value(mic_v, window, cx));
                 let (cur_scheme_name, cur_is_custom, cur_scheme_list) = cur_schemes;
                 this.active_cursor_scheme = cur_scheme_name.clone();
@@ -1176,6 +1195,7 @@ impl SettingsApp {
             active_page: initial_page,
             prev_page: initial_page,
             nav_anim_epoch: 0,
+            nav_anim_active: false,
             system_tab: SystemTab::Display,
             suite_tab: SuiteTab::Takeover,
             apps_tab: AppsTab::Startup,
@@ -1205,6 +1225,7 @@ impl SettingsApp {
             uninstall_progress: None,
             optional_feature_busy: None,
             kb_uninstalling: None,
+            bitlocker_busy: None,
             wu_scan_progress: None,
             wu_scan_result: None,
             palette_open: false,
@@ -1235,6 +1256,7 @@ impl SettingsApp {
             net_dns6_primary_input,
             net_dns6_secondary_input,
             save_theme_name_input,
+            custom_dpi_input,
             slideshow_folder_input,
             change_pwd_input,
             ntp_server_input,
@@ -1263,11 +1285,13 @@ impl SettingsApp {
             display_modes: Vec::new(),
             display_adv: DisplayAdvancedState {
                 dpi_percent: 100,
+                is_custom_dpi: false,
                 available_dpi: vec![100, 125, 150, 175, 200, 225, 250],
                 orientation: 0,
                 hdr_supported: false,
                 hdr_enabled: false,
             },
+            display_topology: "extend".to_string(),
             night_light_on: false,
             night_light_strength: 40,
             brightness_percent: 80,
@@ -1284,6 +1308,7 @@ impl SettingsApp {
                 active_device_count: 0,
             },
             sound_extras,
+            sound_schemes: Vec::new(),
             audio_outputs: Vec::new(),
             audio_inputs: Vec::new(),
             audio_sessions: Vec::new(),
@@ -1949,6 +1974,32 @@ impl SettingsApp {
             cur,
             items,
             true,
+            window,
+            cx,
+        );
+    }
+
+    pub fn open_sound_scheme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let l = self.lang();
+        if self.sound_schemes.is_empty() {
+            self.sound_schemes = system_full::query_sound_schemes();
+        }
+        let items: Vec<PickerItem> = self
+            .sound_schemes
+            .iter()
+            .map(|s| PickerItem {
+                value: s.key.clone(),
+                label: s.display_name.clone(),
+                sublabel: s.key.clone(),
+            })
+            .collect();
+        let cur = self.sound_extras.sound_scheme.clone();
+        self.open_picker(
+            PickerKind::SoundScheme,
+            tr(l, "选择系统声音方案", "選擇系統音效配置", "Select Windows sound scheme"),
+            cur,
+            items,
+            false,
             window,
             cx,
         );
@@ -2883,17 +2934,23 @@ impl SettingsApp {
             }
             PickerKind::DisplayTopology => {
                 let mode = val.clone();
+                self.display_topology = mode.clone();
                 cx.spawn(async move |this, cx| {
-                    let (res, disps) = cx
+                    let (res, disps, topo) = cx
                         .background_executor()
                         .spawn(async move {
                             let r = system_full::set_multi_display_topology(&mode);
-                            (r, system::query_displays())
+                            (
+                                r,
+                                system::query_displays(),
+                                system_full::query_multi_display_topology(),
+                            )
                         })
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         let l = this.lang();
                         this.displays = disps;
+                        this.display_topology = topo;
                         match res {
                             Ok(()) => this.toast_ok(
                                 tr_owned(
@@ -3144,6 +3201,33 @@ impl SettingsApp {
                 })
                 .detach();
             }
+            PickerKind::SoundScheme => {
+                let key = val.clone();
+                self.sound_extras.sound_scheme = key.clone();
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { system_full::apply_sound_scheme(&key) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        let l = this.lang();
+                        match res {
+                            Ok(()) => this.toast_ok(
+                                tr_owned(
+                                    l,
+                                    format!("系统声音方案已切换为「{}」", label),
+                                    format!("系統音效配置已切換為「{}」", label),
+                                    format!("Sound scheme switched to \"{}\"", label),
+                                ),
+                                cx,
+                            ),
+                            Err(e) => this.toast_err(format!("{}", e), cx),
+                        }
+                    });
+                })
+                .detach();
+            }
             PickerKind::WakeupSignin => {
                 let req = val == "1";
                 self.signin_options.wakeup_require_signin = req;
@@ -3230,10 +3314,11 @@ impl SettingsApp {
             PickerItem { value: "internal".into(), label: tr(l, "仅在屏幕 1 上显示", "僅在顯示器 1 上顯示", "PC screen only").into(), sublabel: String::new() },
             PickerItem { value: "external".into(), label: tr(l, "仅在屏幕 2 上显示", "僅在顯示器 2 上顯示", "Second screen only").into(), sublabel: String::new() },
         ];
+        let cur_topo = self.display_topology.clone();
         self.open_picker(
             PickerKind::DisplayTopology,
             tr(l, "多显示器投影模式", "多顯示器投影模式", "Multi-display layout"),
-            "extend",
+            cur_topo,
             items,
             false,
             window,
@@ -4179,7 +4264,21 @@ impl SettingsApp {
             self.prev_page = self.active_page;
             self.active_page = page;
             self.nav_anim_epoch = self.nav_anim_epoch.wrapping_add(1);
+            let epoch = self.nav_anim_epoch;
+            self.nav_anim_active = true;
             self.main_scroll.set_offset(point(px(0.0), px(0.0)));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(290))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.nav_anim_epoch == epoch {
+                        this.nav_anim_active = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
         self.hydrate_page_if_needed(page, cx);
         cx.notify();
@@ -4597,8 +4696,12 @@ impl Render for SettingsApp {
                 ),
         );
 
+        let nav_animating = self.nav_anim_active
+            && (Self::nav_item_y(self.prev_page) - Self::nav_item_y(self.active_page)).abs() > 0.5;
+
         let nav_item = |page: NavPage, cx: &mut Context<Self>| {
             let selected = self.active_page == page;
+            let settled_selected = selected && !nav_animating;
             let icon = Self::nav_icon(page);
             let ic_col = if show_colors {
                 category_color(page)
@@ -4619,6 +4722,19 @@ impl Render for SettingsApp {
                 .items_center()
                 .justify_between()
                 .cursor_pointer()
+                .when(settled_selected, |d| {
+                    d.bg(cx.theme().sidebar_accent)
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(8.0))
+                                .h(px(20.0))
+                                .w(px(3.0))
+                                .rounded_full()
+                                .bg(cx.theme().primary),
+                        )
+                })
                 .when(selected, |d| {
                     d.text_color(cx.theme().foreground).font_semibold()
                 })
@@ -4886,8 +5002,9 @@ impl Render for SettingsApp {
                                     .relative()
                                     .w_full()
                                     .gap(px(2.0))
-                                    .child(nav_slide_pill)
-                                    .child(nav_slide_bar)
+                                    .when(nav_animating, |v| {
+                                        v.child(nav_slide_pill).child(nav_slide_bar)
+                                    })
                                     .children(
                                         NavPage::windows_pages().iter().copied().map(|p| nav_item(p, cx)),
                                     )

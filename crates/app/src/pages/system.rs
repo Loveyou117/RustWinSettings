@@ -501,13 +501,23 @@ fn render_display(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                     cx,
                 ))
                 .child(setting_row(
-                    tr(lang, "显示缩放比例 (DPI)", "顯示縮放比例 (DPI)", "Display scale (DPI)"),
-                    tr(
-                        lang,
-                        "更改文本、应用和其他项目的大小（100%–250% 实时生效）",
-                        "變更文字、應用程式與其他項目的大小（100%–250% 即時生效）",
-                        "Change the size of text, apps, and other items (100%–250%)",
-                    ),
+                    tr(lang, "显示缩放比例（默认预设）", "顯示縮放比例（預設值）", "Display scale (Preset)"),
+                    if app.display_adv.is_custom_dpi {
+                        tr_owned(
+                            lang,
+                            format!("当前已启用自定义全局缩放 ({}%)；选择预设或清除自定义缩放可切换回分屏预设比例", app.display_adv.dpi_percent),
+                            format!("目前已啟用自訂全域縮放 ({}%)；選擇預設或清除自訂縮放可切回分螢幕預設比例", app.display_adv.dpi_percent),
+                            format!("Custom global scaling ({}%) is active; pick a preset or reset below", app.display_adv.dpi_percent),
+                        )
+                    } else {
+                        tr(
+                            lang,
+                            "更改文本、应用和其他项目的大小（100%–250% 实时生效）",
+                            "變更文字、應用程式與其他項目的大小（100%–250% 即時生效）",
+                            "Change the size of text, apps, and other items (100%–250%)",
+                        )
+                        .to_string()
+                    },
                     dropdown_trigger(
                         "sys-dpi-dd",
                         format!("{}%", app.display_adv.dpi_percent),
@@ -517,6 +527,92 @@ fn render_display(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                             this.open_dpi_scale_picker(window, cx);
                         }),
                     ),
+                    false,
+                    cx,
+                ))
+                .child(setting_row(
+                    tr(lang, "自定义缩放比例 (100%–500%)", "自訂縮放比例 (100%–500%)", "Custom DPI scaling (100%–500%)"),
+                    tr(
+                        lang,
+                        "输入任意自定义百分比（如 115、135）并应用；注销重新登录后对全部应用生效",
+                        "輸入任意自訂百分比（如 115、135）並套用；登出重新登入後對全部應用程式生效",
+                        "Enter any custom percentage (e.g. 115, 135); sign out and back in to fully apply",
+                    ),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(crate::ui::styled_input(&app.custom_dpi_input, Some(110.0), None, false, cx))
+                        .child(crate::ui::primary_action_button(
+                            "sys-dpi-custom-apply",
+                            tr(lang, "应用自定义", "套用自訂", "Apply Custom"),
+                            Some(IconName::Check),
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                let raw = this.custom_dpi_input.read(cx).value().to_string();
+                                let clean: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+                                let Ok(pct) = clean.parse::<u32>() else {
+                                    let l = this.lang();
+                                    this.toast_err(tr(l, "请输入 100–500 之间的数字", "請輸入 100–500 之間的數字", "Enter a number between 100 and 500"), cx);
+                                    return;
+                                };
+                                cx.spawn(async move |this, cx| {
+                                    let res = cx
+                                        .background_executor()
+                                        .spawn(async move { system_full::set_custom_dpi_scale_percent(pct) })
+                                        .await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        let l = this.lang();
+                                        match res {
+                                            Ok(()) => {
+                                                this.display_adv.dpi_percent = pct;
+                                                this.display_adv.is_custom_dpi = true;
+                                                this.toast_ok(
+                                                    tr_owned(
+                                                        l,
+                                                        format!("已设置自定义缩放为 {}%（注销并重新登录后全面生效）", pct),
+                                                        format!("已設定自訂縮放為 {}%（登出並重新登入後全面生效）", pct),
+                                                        format!("Custom scaling set to {}% (sign out & back in to apply)", pct),
+                                                    ),
+                                                    cx,
+                                                );
+                                            }
+                                            Err(e) => this.toast_err(format!("{}", e), cx),
+                                        }
+                                    });
+                                })
+                                .detach();
+                            }),
+                        ))
+                        .when(app.display_adv.is_custom_dpi, |row| {
+                            row.child(subtle_action_button(
+                                "sys-dpi-custom-reset",
+                                tr(lang, "关闭自定义", "關閉自訂", "Turn off custom"),
+                                None,
+                                cx,
+                                cx.listener(|_this, _, _, cx| {
+                                    cx.spawn(async move |this, cx| {
+                                        let res = cx
+                                            .background_executor()
+                                            .spawn(async { system_full::clear_custom_dpi_scale() })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            let l = this.lang();
+                                            match res {
+                                                Ok(()) => {
+                                                    this.display_adv.is_custom_dpi = false;
+                                                    this.toast_ok(
+                                                        tr(l, "已关闭自定义缩放（注销后恢复默认分屏缩放）", "已關閉自訂縮放（登出後恢復預設分螢幕縮放）", "Custom scaling turned off (sign out to restore preset)"),
+                                                        cx,
+                                                    );
+                                                }
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            ))
+                        }),
                     false,
                     cx,
                 ))
@@ -549,13 +645,18 @@ fn render_display(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                     tr(lang, "多显示器模式", "多顯示器模式", "Multiple displays layout"),
                     tr(
                         lang,
-                        "一键切换扩展、复制、仅屏幕 1 或仅屏幕 2 输出",
-                        "一鍵切換延伸、同步、僅顯示器 1 或僅顯示器 2 輸出",
-                        "Switch between Extend, Duplicate, PC screen only, or Second screen only",
+                        "自动识别并记忆当前投影模式，一键切换扩展、复制、仅屏幕 1 或仅屏幕 2 输出",
+                        "自動偵測並記憶目前投影模式，一鍵切換延伸、同步、僅顯示器 1 或僅顯示器 2 輸出",
+                        "Displays active projection mode; switch between Extend, Duplicate, PC screen only, or Second screen only",
                     ),
                     dropdown_trigger(
                         "sys-topo-dd",
-                        tr(lang, "选择投影布局...", "選擇投影配置...", "Choose layout..."),
+                        match app.display_topology.as_str() {
+                            "clone" => tr(lang, "复制这些显示器", "同步顯示這些顯示器", "Duplicate these displays"),
+                            "internal" => tr(lang, "仅在屏幕 1 上显示", "僅在顯示器 1 上顯示", "PC screen only"),
+                            "external" => tr(lang, "仅在屏幕 2 上显示", "僅在顯示器 2 上顯示", "Second screen only"),
+                            _ => tr(lang, "扩展这些显示器", "延伸這些顯示器", "Extend these displays"),
+                        },
                         DROPDOWN_W,
                         cx,
                         cx.listener(|this, _, window, cx| {

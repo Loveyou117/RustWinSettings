@@ -498,28 +498,60 @@ pub fn render(
                     }),
                 ))
                 .child(setting_row(
-                    tr(lang, "Windows Hello PIN 与自动登录（netplwiz）", "Windows Hello PIN 與自動登入（netplwiz）", "Windows Hello PIN & Auto-logon (netplwiz)"),
+                    tr(lang, "Windows Hello (PIN / 人脸 / 指纹)", "Windows Hello (PIN / 臉部 / 指紋)", "Windows Hello (PIN / Face / Fingerprint)"),
                     tr_owned(
                         lang,
                         format!(
-                            "Windows Hello：{} · 自动登录：{} · 以管理员权限安全打开用户账户控制台",
-                            if app.signin_options.hello_pin_configured { "已配置" } else { "未配置" },
+                            "当前状态：{} · 打开 Windows 原生登录选项以设置或更改 PIN 码、指纹及面部识别",
+                            if app.signin_options.hello_pin_configured { "已配置 PIN" } else { "未配置 PIN" }
+                        ),
+                        format!(
+                            "目前狀態：{} · 開啟 Windows 原生登入選項以設定或變更 PIN 碼、指紋及臉部辨識",
+                            if app.signin_options.hello_pin_configured { "已設定 PIN" } else { "未設定 PIN" }
+                        ),
+                        format!(
+                            "Status: {} · Open native Windows Hello to set up or change PIN, Fingerprint, or Face",
+                            if app.signin_options.hello_pin_configured { "PIN configured" } else { "PIN not set" }
+                        ),
+                    ),
+                    primary_action_button(
+                        "acc-hello-pin",
+                        if app.signin_options.hello_pin_configured {
+                            tr(lang, "管理 PIN / Hello", "管理 PIN / Hello", "Manage PIN / Hello")
+                        } else {
+                            tr(lang, "设置 Windows Hello PIN", "設定 Windows Hello PIN", "Set up PIN")
+                        },
+                        Some(IconName::Shield),
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            if let Err(e) = user_media_full::launch_windows_hello_pin_setup() {
+                                this.toast_err(format!("{}", e), cx);
+                            }
+                        }),
+                    ),
+                    false,
+                    cx,
+                ))
+                .child(setting_row(
+                    tr(lang, "高级用户账户与自动登录 (netplwiz)", "進階使用者帳戶與自動登入 (netplwiz)", "Advanced User Accounts & Auto-logon (netplwiz)"),
+                    tr_owned(
+                        lang,
+                        format!(
+                            "自动登录：{} · 以管理员权限打开经典用户账户控制台管理自动登录策略",
                             if app.signin_options.auto_logon_enabled { "已开启" } else { "未开启" }
                         ),
                         format!(
-                            "Windows Hello：{} · 自動登入：{} · 以管理員權限開啟使用者帳戶主控台",
-                            if app.signin_options.hello_pin_configured { "已設定" } else { "未設定" },
+                            "自動登入：{} · 以系統管理員權限開啟經典使用者帳戶主控台管理自動登入原則",
                             if app.signin_options.auto_logon_enabled { "已開啟" } else { "未開啟" }
                         ),
                         format!(
-                            "Windows Hello: {} · Auto-logon: {} · Opens elevated User Accounts control",
-                            if app.signin_options.hello_pin_configured { "Configured" } else { "Not set" },
+                            "Auto-logon: {} · Opens elevated classic User Accounts panel",
                             if app.signin_options.auto_logon_enabled { "Enabled" } else { "Off" }
                         ),
                     ),
                     subtle_action_button(
                         "acc-netplwiz",
-                        tr(lang, "高级账户登录设置", "進階帳戶登入設定", "Advanced Sign-in"),
+                        tr(lang, "打开账户控制台", "開啟帳戶主控台", "Open netplwiz"),
                         Some(IconName::Settings),
                         cx,
                         cx.listener(|this, _, _, cx| {

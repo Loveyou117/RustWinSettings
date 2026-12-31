@@ -829,79 +829,184 @@ fn render_themes(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                 )
         }));
 
+    let cur_sound_label = app
+        .sound_schemes
+        .iter()
+        .find(|s| s.key.eq_ignore_ascii_case(&app.sound_extras.sound_scheme))
+        .map(|s| s.display_name.clone())
+        .unwrap_or_else(|| {
+            if app.sound_extras.sound_scheme.eq_ignore_ascii_case(".None") {
+                tr(lang, "无声", "無音效", "No Sounds").to_string()
+            } else {
+                tr(lang, "Windows 默认", "Windows 預設", "Windows Default").to_string()
+            }
+        });
+
     v_flex()
         .w_full()
         .child(section_title(
-            tr(lang, "当前主题概览", "目前佈景主題概覽", "Current theme overview"),
+            tr(lang, "主题四项核心设置（背景 / 颜色 / 声音 / 鼠标光标）", "佈景主題四項核心設定（背景 / 色彩 / 音效 / 滑鼠游標）", "Theme Core Components (Background / Colors / Sounds / Cursor)"),
             cx,
         ))
         .child(
             card(cx)
                 .child(setting_row(
-                    tr(lang, "背景与颜色状态", "背景與色彩狀態", "Background & Color"),
+                    tr(lang, "背景", "背景", "Background"),
                     tr_owned(
                         lang,
-                        format!(
-                            "背景：{} · 颜色：{} · 声音：{}",
-                            wp_summary,
-                            if is_dark { "深色" } else { "浅色" },
-                            app.sound_extras.sound_scheme
-                        ),
-                        format!(
-                            "背景：{} · 色彩：{} · 音效：{}",
-                            wp_summary,
-                            if is_dark { "深色" } else { "淺色" },
-                            app.sound_extras.sound_scheme
-                        ),
-                        format!(
-                            "Background: {} · Mode: {} · Sound: {}",
-                            wp_summary,
-                            if is_dark { "Dark" } else { "Light" },
-                            app.sound_extras.sound_scheme
-                        ),
+                        format!("当前桌面背景：{}", wp_summary),
+                        format!("目前桌面背景：{}", wp_summary),
+                        format!("Current background: {}", wp_summary),
+                    ),
+                    subtle_action_button(
+                        "theme-go-bg",
+                        tr(lang, "更改背景", "變更背景", "Change Background"),
+                        Some(IconName::Image),
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            this.personalization_tab = PersonalizationTab::Background;
+                            cx.notify();
+                        }),
+                    ),
+                    false,
+                    cx,
+                ))
+                .child(setting_row(
+                    tr(lang, "颜色", "色彩", "Colors"),
+                    tr_owned(
+                        lang,
+                        format!("当前色彩模式：{}", if is_dark { "深色" } else { "浅色" }),
+                        format!("目前色彩模式：{}", if is_dark { "深色" } else { "淺色" }),
+                        format!("Current color mode: {}", if is_dark { "Dark" } else { "Light" }),
+                    ),
+                    subtle_action_button(
+                        "theme-go-col",
+                        tr(lang, "更改颜色", "變更色彩", "Change Colors"),
+                        Some(IconName::Palette),
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            this.personalization_tab = PersonalizationTab::Colors;
+                            cx.notify();
+                        }),
+                    ),
+                    false,
+                    cx,
+                ))
+                .child(setting_row(
+                    tr(lang, "声音方案", "音效配置", "Sounds"),
+                    tr_owned(
+                        lang,
+                        format!("当前系统声音方案：{}（可切换无声/默认，或打开声音事件自定义提示音）", cur_sound_label),
+                        format!("目前系統音效配置：{}（可切換無音效/預設，或開啟音效事件自訂提示音）", cur_sound_label),
+                        format!("Active sound scheme: {} (switch scheme or customize individual event sounds)", cur_sound_label),
                     ),
                     h_flex()
                         .gap_2()
-                        .child(subtle_action_button(
-                            "theme-go-bg",
-                            tr(lang, "背景", "背景", "Background"),
-                            None,
+                        .items_center()
+                        .child(dropdown_trigger(
+                            "theme-sound-dd",
+                            cur_sound_label,
+                            165.0,
                             cx,
-                            cx.listener(|this, _, _, cx| {
-                                this.personalization_tab = PersonalizationTab::Background;
-                                cx.notify();
+                            cx.listener(|this, _, window, cx| {
+                                this.open_sound_scheme_picker(window, cx);
                             }),
                         ))
                         .child(subtle_action_button(
-                            "theme-go-col",
-                            tr(lang, "颜色", "色彩", "Colors"),
-                            None,
+                            "theme-sound-cpl",
+                            tr(lang, "自定义提示音", "自訂提示音", "Sound Events"),
+                            Some(IconName::Volume2),
                             cx,
                             cx.listener(|this, _, _, cx| {
-                                this.personalization_tab = PersonalizationTab::Colors;
-                                cx.notify();
+                                if let Err(e) = rws_win_api::system_full::open_sound_events_cpl() {
+                                    this.toast_err(format!("{}", e), cx);
+                                }
                             }),
                         )),
                     false,
                     cx,
                 ))
                 .child(setting_row(
-                    tr(lang, "鼠标光标方案", "滑鼠游標配置", "Mouse cursor scheme"),
+                    tr(lang, "鼠标光标方案与自定义上传", "滑鼠游標配置與自訂上傳", "Mouse cursor scheme & upload"),
                     tr_owned(
                         lang,
-                        format!("当前光标方案：{}（支持系统内置与第三方自定义光标）", app.active_cursor_scheme),
-                        format!("目前游標配置：{}（支援系統內建與第三方自訂游標）", app.active_cursor_scheme),
-                        format!("Active cursor scheme: {} (built-in & custom schemes)", app.active_cursor_scheme),
+                        format!("当前光标方案：{}（支持切换内置/自定义方案，或上传本地 .cur / .ani 光标文件立即应用）", app.active_cursor_scheme),
+                        format!("目前游標配置：{}（支援切換內建/自訂方案，或上傳本機 .cur / .ani 游標檔立即套用）", app.active_cursor_scheme),
+                        format!("Active cursor: {} (choose scheme or upload a local .cur / .ani cursor file)", app.active_cursor_scheme),
                     ),
-                    dropdown_trigger(
-                        "theme-cursor-dd",
-                        app.active_cursor_scheme.clone(),
-                        DROPDOWN_W,
-                        cx,
-                        cx.listener(|this, _, window, cx| {
-                            this.open_cursor_scheme_picker(window, cx);
-                        }),
-                    ),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(dropdown_trigger(
+                            "theme-cursor-dd",
+                            app.active_cursor_scheme.clone(),
+                            175.0,
+                            cx,
+                            cx.listener(|this, _, window, cx| {
+                                this.open_cursor_scheme_picker(window, cx);
+                            }),
+                        ))
+                        .child(primary_action_button(
+                            "theme-cursor-upload",
+                            tr(lang, "上传光标", "上傳游標", "Upload Cursor"),
+                            Some(IconName::FolderOpen),
+                            cx,
+                            cx.listener(|this, _, window, cx| {
+                                let l = this.lang();
+                                let title = tr(l, "选择鼠标光标文件 (.cur / .ani)", "選擇滑鼠游標檔案 (.cur / .ani)", "Select mouse cursor file (.cur / .ani)");
+                                let filt = tr(l, "光标文件 (*.cur;*.ani)", "游標檔案 (*.cur;*.ani)", "Cursor files (*.cur;*.ani)");
+                                cx.spawn_in(window, async move |this, cx| {
+                                    let picked = cx
+                                        .background_executor()
+                                        .spawn(async move {
+                                            native_pages::pick_file_dialog(title, filt, "*.cur;*.ani")
+                                        })
+                                        .await;
+                                    if let Some(path) = picked {
+                                        let res = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                let r = pers_apps_full::install_custom_cursor_file(&path, "");
+                                                (r, pers_apps_full::query_cursor_schemes())
+                                            })
+                                            .await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            let l = this.lang();
+                                            let (r, (active, is_cust, list)) = res;
+                                            this.active_cursor_scheme = active.clone();
+                                            this.a11y_extras.active_cursor_scheme = active;
+                                            this.a11y_extras.is_custom_cursor_scheme = is_cust;
+                                            this.cursor_schemes = list;
+                                            match r {
+                                                Ok(name) => this.toast_ok(
+                                                    tr_owned(
+                                                        l,
+                                                        format!("已上传并启用自定义鼠标光标「{}」", name),
+                                                        format!("已上傳並啟用自訂滑鼠游標「{}」", name),
+                                                        format!("Uploaded and applied custom cursor \"{}\"", name),
+                                                    ),
+                                                    cx,
+                                                ),
+                                                Err(e) => this.toast_err(format!("{}", e), cx),
+                                            }
+                                        });
+                                    }
+                                })
+                                .detach();
+                            }),
+                        ))
+                        .child(subtle_action_button(
+                            "theme-cursor-cpl",
+                            tr(lang, "详细指针", "詳細指標", "Pointers"),
+                            None,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                if let Err(e) = pers_apps_full::open_mouse_cursors_cpl() {
+                                    this.toast_err(format!("{}", e), cx);
+                                }
+                            }),
+                        )),
                     false,
                     cx,
                 ))

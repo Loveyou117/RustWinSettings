@@ -712,6 +712,100 @@ pub fn apply_cursor_scheme(scheme_name: &str, scheme_values: &str) -> Result<()>
     Ok(())
 }
 
+/// Imports a user-selected `.cur` or `.ani` cursor file into `%LOCALAPPDATA%\RustWinSettings\Cursors\`,
+/// registers it as a selectable custom cursor scheme, and applies it live as the primary pointer!
+pub fn install_custom_cursor_file(source_path: &str, scheme_name: &str) -> Result<String> {
+    let src = Path::new(source_path.trim());
+    if !src.exists() {
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur("所选鼠标光标文件不存在", "所選滑鼠游標檔案不存在", "Selected cursor file does not exist")
+        ));
+    }
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext != "cur" && ext != "ani" {
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur("仅支持 .cur 或 .ani 格式的鼠标光标文件", "僅支援 .cur 或 .ani 格式的滑鼠游標檔案", "Only .cur and .ani cursor files are supported")
+        ));
+    }
+    let local_app = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dst_dir = local_app.join("RustWinSettings").join("Cursors");
+    std::fs::create_dir_all(&dst_dir)?;
+    let fname = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("custom.cur");
+    let dst = dst_dir.join(fname);
+    std::fs::copy(src, &dst)?;
+
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("自定义光标");
+    let final_name = if scheme_name.trim().is_empty() {
+        format!("自定义 · {}", stem)
+    } else {
+        scheme_name.trim().to_string()
+    };
+    let dst_str = dst.to_string_lossy().to_string();
+    let cur_key = r"Control Panel\Cursors";
+    let mut vals: Vec<String> = Vec::with_capacity(CURSOR_ROLE_NAMES.len());
+    for (idx, role) in CURSOR_ROLE_NAMES.iter().enumerate() {
+        if idx == 0 {
+            vals.push(dst_str.clone());
+        } else {
+            vals.push(read_string(Hive::Hkcu, cur_key, role).unwrap_or_default());
+        }
+    }
+    let scheme_val = vals.join(",");
+    let _ = write_string(Hive::Hkcu, r"Control Panel\Cursors\Schemes", &final_name, &scheme_val);
+    apply_cursor_scheme(&final_name, &scheme_val)?;
+    Ok(final_name)
+}
+
+/// Opens classic Windows Mouse Properties -> Pointers tab (`main.cpl,,1`) for per-role cursor editing.
+pub fn open_mouse_cursors_cpl() -> Result<()> {
+    shell_execute_open("control.exe", Some("main.cpl,,1"))
+}
+
+/// Launches a specific native Windows 10/11 Settings subpage directly via COM `IApplicationActivationManager`
+/// (bypassing our `ms-settings:` HKCU protocol override so it never loops back to RustWinSettings!).
+pub fn open_native_settings_page(arguments: &str) -> Result<()> {
+    use windows::Win32::System::Com::{
+        CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    };
+    use windows::Win32::UI::Shell::{AO_NONE, ApplicationActivationManager, IApplicationActivationManager};
+
+    let aumid = to_wide("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel");
+    let args_w = to_wide(arguments);
+    let ok = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if let Ok(mgr) = CoCreateInstance::<_, IApplicationActivationManager>(
+            &ApplicationActivationManager,
+            None,
+            CLSCTX_LOCAL_SERVER,
+        ) {
+            mgr.ActivateApplication(PCWSTR(aumid.as_ptr()), PCWSTR(args_w.as_ptr()), AO_NONE)
+                .is_ok()
+        } else {
+            false
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        // Fallback: open stock Settings root via shell:AppsFolder
+        crate::integration::open_true_native_settings()
+    }
+}
+
 // ============================================================================
 // 31–33. Default App Chooser (Native In-App + Modern OpenWith),
 //        Windows Optional Features (DISM + Fast Registry Fallback), App Aliases
@@ -834,65 +928,37 @@ pub fn query_candidate_apps_for_assoc(target: &str) -> Vec<DefaultAppCandidate> 
     out
 }
 
-/// Applies a chosen default handler for a file extension, or launches Windows's modern `OpenWith.exe`
-/// ("Always" chooser) for UCPD-protected associations — NEVER showing the legacy blue Settings redirect popup!
+/// Applies a chosen default handler or opens Windows's native Default Apps page / app-specific defaults
+/// directly via `IApplicationActivationManager` (bypassing our `ms-settings:` override AND avoiding the
+/// elevated `OpenWith.exe` "Just once" limitation!).
 pub fn apply_default_app_choice(target_ext_or_uri: &str, prog_id: &str) -> Result<String> {
-    let is_ucpd_protected = matches!(
-        target_ext_or_uri.to_lowercase().as_str(),
-        "http" | "https" | ".pdf"
-    );
-    if target_ext_or_uri.starts_with('.') && !is_ucpd_protected {
-        // Direct user-level class association for non-UCPD extensions (.txt, .png, .mp4, etc.)
-        let class_key = format!(r"Software\Classes\{}", target_ext_or_uri);
-        write_string(Hive::Hkcu, &class_key, "", prog_id)?;
-        let _ = write_string(
-            Hive::Hkcu,
-            &format!(
-                r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\OpenWithProgids",
-                target_ext_or_uri
-            ),
-            prog_id,
-            "",
-        );
-        unsafe {
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
-        }
+    let friendly = resolve_friendly_prog_id(prog_id);
+    // Windows 10/11 enforces cryptographic UserChoice hashes on all extensions & UCPD kernel protection
+    // on http/https/.pdf. Opening the native Default Apps page directly via IApplicationActivationManager
+    // lets the user click "Set default" ONCE and persist permanently (never trapped in "Just once" OpenWith!).
+    let target_l = target_ext_or_uri.to_lowercase();
+    if matches!(target_l.as_str(), "http" | "https") {
+        // Try jumping directly to that registered browser's default-app page inside Windows Settings
+        let page_arg = format!("page=SettingsPageAppsDefaults&target=SettingsPageAppsDefaults&registeredAppMachine={}", friendly);
+        open_native_settings_page(&page_arg)?;
         return Ok(rws_core::t_cur_owned(
-            format!("已将 {} 默认应用设为「{}」", target_ext_or_uri, resolve_friendly_prog_id(prog_id)),
-            format!("已將 {} 預設應用程式設為「{}」", target_ext_or_uri, resolve_friendly_prog_id(prog_id)),
-            format!("Set default app for {} to \"{}\"", target_ext_or_uri, resolve_friendly_prog_id(prog_id)),
+            format!("已直接打开系统默认应用设置，选中「{}」点击「设为默认值」即可永久生效", friendly),
+            format!("已直接開啟系統預設應用程式設定，選取「{}」點擊「設為預設值」即可永久生效", friendly),
+            format!("Opened native Default Apps — select \"{}\" and click Set default", friendly),
         ));
     }
 
-    // For UCPD-protected types (.pdf, http, https): use Windows's modern OpenWith.exe on a sample file
-    // (shows the modern Fluent "Always / Just once" picker, never the legacy blue redirect popup).
-    open_default_app_chooser(target_ext_or_uri)?;
-    Ok(rws_core::t_cur(
-        "已打开系统现代选择面板，请选择目标应用并点击「始终」完成切换",
-        "已開啟系統現代選擇面板，請選擇目標應用程式並點擊「永遠」完成切換",
-        "Opened Windows modern app picker; select your app and click \"Always\"",
-    )
-    .into())
+    open_native_settings_page("page=SettingsPageAppsDefaults")?;
+    Ok(rws_core::t_cur_owned(
+        format!("已打开系统默认应用设置页，请搜索 {} 并选择「{}」完成永久更改", target_ext_or_uri, friendly),
+        format!("已開啟系統預設應用程式設定頁，請搜尋 {} 並選擇「{}」完成永久變更", target_ext_or_uri, friendly),
+        format!("Opened native Default Apps — search {} and choose \"{}\" to persist", target_ext_or_uri, friendly),
+    ))
 }
 
-/// Launches Windows' modern `OpenWith.exe` picker for a file extension/protocol (avoids legacy blue popup).
-pub fn open_default_app_chooser(target_ext_or_uri: &str) -> Result<()> {
-    let ext = if target_ext_or_uri.starts_with('.') {
-        target_ext_or_uri
-    } else {
-        ".html"
-    };
-    let tmp = std::env::temp_dir().join(format!("rws_default_sample{}", ext));
-    if !tmp.exists() {
-        let _ = std::fs::write(&tmp, "");
-    }
-    let tmp_str = tmp.to_string_lossy().to_string();
-    let openwith = r"C:\Windows\System32\OpenWith.exe";
-    if Path::new(openwith).exists() {
-        shell_execute_open(openwith, Some(&format!("\"{}\"", tmp_str)))
-    } else {
-        shell_execute_open("rundll32.exe", Some(&format!("shell32.dll,OpenAs_RunDLL {}", tmp_str)))
-    }
+/// Launches Windows's official native Default Apps page directly (bypassing our `ms-settings:` override).
+pub fn open_default_app_chooser(_target_ext_or_uri: &str) -> Result<()> {
+    open_native_settings_page("page=SettingsPageAppsDefaults")
 }
 
 #[derive(Debug, Clone)]

@@ -8,16 +8,18 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
     DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
     DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
-    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
-    GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig, SDC_APPLY,
-    SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_EXTERNAL, SDC_TOPOLOGY_INTERNAL,
-    SetDisplayConfig,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TOPOLOGY_CLONE, DISPLAYCONFIG_TOPOLOGY_EXTEND,
+    DISPLAYCONFIG_TOPOLOGY_EXTERNAL, DISPLAYCONFIG_TOPOLOGY_ID, DISPLAYCONFIG_TOPOLOGY_INTERNAL,
+    DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
+    QDC_DATABASE_CURRENT, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY,
+    SDC_SAVE_TO_DATABASE, SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_EXTERNAL,
+    SDC_TOPOLOGY_INTERNAL, SDC_USE_SUPPLIED_DISPLAY_CONFIG, SetDisplayConfig,
 };
 use windows::Win32::Graphics::Gdi::{
     CDS_NORESET, CDS_SET_PRIMARY, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW,
-    DISP_CHANGE_SUCCESSFUL, DEVMODEW, DM_DISPLAYORIENTATION, DM_PELSHEIGHT, DM_PELSWIDTH,
-    DM_POSITION, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsExW, GetDC, GetDeviceCaps, LOGPIXELSX,
-    ReleaseDC,
+    DISP_CHANGE_SUCCESSFUL, DEVMODEW, DM_BITSPERPEL, DM_DISPLAYFREQUENCY, DM_DISPLAYORIENTATION,
+    DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION, EDS_ROTATEDMODE, ENUM_CURRENT_SETTINGS,
+    EnumDisplaySettingsExW, GetDC, GetDeviceCaps, LOGPIXELSX, ReleaseDC,
 };
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
@@ -76,6 +78,7 @@ struct DisplayConfigSetAdvancedColorState {
 #[derive(Debug, Clone)]
 pub struct DisplayAdvancedState {
     pub dpi_percent: u32,
+    pub is_custom_dpi: bool,
     pub available_dpi: Vec<u32>,
     /// 0 = 0° (Landscape), 1 = 90° (Portrait), 2 = 180°, 3 = 270°
     pub orientation: u32,
@@ -208,14 +211,54 @@ pub fn query_display_advanced(device_name: &str) -> DisplayAdvancedState {
         }
     }
 
+    let custom_dpi_flag = read_dword(Hive::Hkcu, r"Control Panel\Desktop", "Win8DpiScaling")
+        .unwrap_or(0)
+        != 0;
+    let custom_log_pixels = read_dword(Hive::Hkcu, r"Control Panel\Desktop", "LogPixels");
+    let is_custom_dpi = custom_dpi_flag && custom_log_pixels.map(|v| v >= 96).unwrap_or(false);
+    if is_custom_dpi {
+        if let Some(lp) = custom_log_pixels {
+            dpi_percent = (lp * 100 + 48) / 96;
+        }
+    }
+
     let orientation = query_display_orientation(device_name);
     DisplayAdvancedState {
         dpi_percent,
+        is_custom_dpi,
         available_dpi,
         orientation,
         hdr_supported,
         hdr_enabled,
     }
+}
+
+/// Sets a Windows custom global DPI scaling factor (100%–500%, e.g. 115%, 135%).
+pub fn set_custom_dpi_scale_percent(percent: u32) -> Result<()> {
+    if !(100..=500).contains(&percent) {
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "自定义缩放比例必须在 100% 至 500% 之间",
+                "自訂縮放比例必須介於 100% 至 500% 之間",
+                "Custom DPI scaling must be between 100% and 500%",
+            )
+        ));
+    }
+    let log_pixels = (96 * percent + 50) / 100;
+    write_dword(Hive::Hkcu, r"Control Panel\Desktop", "Win8DpiScaling", 1)?;
+    write_dword(Hive::Hkcu, r"Control Panel\Desktop", "LogPixels", log_pixels)?;
+    write_dword(Hive::Hkcu, r"Control Panel\Desktop", "DpiScalingVer", 0x0000_1018)?;
+    broadcast_setting_change("Desktop");
+    Ok(())
+}
+
+/// Clears custom global DPI scaling so per-monitor preset scaling takes effect immediately.
+pub fn clear_custom_dpi_scale() -> Result<()> {
+    write_dword(Hive::Hkcu, r"Control Panel\Desktop", "Win8DpiScaling", 0)?;
+    let _ = delete_value(Hive::Hkcu, r"Control Panel\Desktop", "LogPixels");
+    broadcast_setting_change("Desktop");
+    Ok(())
 }
 
 pub fn set_dpi_scale_percent(target_percent: u32) -> Result<()> {
@@ -261,6 +304,10 @@ pub fn set_dpi_scale_percent_for(device_name: &str, target_percent: u32) -> Resu
         };
         let ret = DisplayConfigSetDeviceInfo(&mut set_dpi.header as *mut _);
         if ret == 0 {
+            if read_dword(Hive::Hkcu, r"Control Panel\Desktop", "Win8DpiScaling").unwrap_or(0) != 0
+            {
+                let _ = clear_custom_dpi_scale();
+            }
             Ok(())
         } else {
             Err(anyhow!(
@@ -302,8 +349,13 @@ pub fn set_display_orientation(device_name: &str, orientation: u32) -> Result<()
         ..Default::default()
     };
     unsafe {
-        if !EnumDisplaySettingsExW(PCWSTR(dev_w.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm, Default::default())
-            .as_bool()
+        if !EnumDisplaySettingsExW(
+            PCWSTR(dev_w.as_ptr()),
+            ENUM_CURRENT_SETTINGS,
+            &mut dm,
+            EDS_ROTATEDMODE,
+        )
+        .as_bool()
         {
             return Err(anyhow!(
                 "{}",
@@ -316,14 +368,34 @@ pub fn set_display_orientation(device_name: &str, orientation: u32) -> Result<()
             std::mem::swap(&mut dm.dmPelsWidth, &mut dm.dmPelsHeight);
         }
         dm.Anonymous1.Anonymous2.dmDisplayOrientation.0 = new_o;
-        dm.dmFields |= DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT;
-        let res = ChangeDisplaySettingsExW(
+        if dm.dmBitsPerPel == 0 {
+            dm.dmBitsPerPel = 32;
+        }
+        dm.dmFields = DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT;
+        let mut res = ChangeDisplaySettingsExW(
             PCWSTR(dev_w.as_ptr()),
             Some(&mut dm),
             None,
-            CDS_UPDATEREGISTRY,
+            CDS_UPDATEREGISTRY | CDS_NORESET,
             None,
         );
+        if res == DISP_CHANGE_SUCCESSFUL {
+            res = ChangeDisplaySettingsExW(None, None, None, Default::default(), None);
+        }
+        if res != DISP_CHANGE_SUCCESSFUL {
+            dm.dmFields = DM_DISPLAYORIENTATION
+                | DM_PELSWIDTH
+                | DM_PELSHEIGHT
+                | DM_DISPLAYFREQUENCY
+                | DM_BITSPERPEL;
+            res = ChangeDisplaySettingsExW(
+                PCWSTR(dev_w.as_ptr()),
+                Some(&mut dm),
+                None,
+                CDS_UPDATEREGISTRY,
+                None,
+            );
+        }
         if res == DISP_CHANGE_SUCCESSFUL {
             Ok(())
         } else {
@@ -337,6 +409,58 @@ pub fn set_display_orientation(device_name: &str, orientation: u32) -> Result<()
             ))
         }
     }
+}
+
+/// Queries the real active Windows multi-display projection topology (`internal` / `clone` / `extend` / `external`).
+pub fn query_multi_display_topology() -> String {
+    let active = active_display_paths();
+    if active.len() > 1 {
+        let mut unique_sources = std::collections::HashSet::new();
+        for p in &active {
+            unique_sources.insert((
+                p.sourceInfo.adapterId.HighPart,
+                p.sourceInfo.adapterId.LowPart,
+                p.sourceInfo.id,
+            ));
+        }
+        return if unique_sources.len() == 1 {
+            "clone".to_string()
+        } else {
+            "extend".to_string()
+        };
+    }
+
+    unsafe {
+        let mut path_count = 0u32;
+        let mut mode_count = 0u32;
+        if GetDisplayConfigBufferSizes(QDC_DATABASE_CURRENT, &mut path_count, &mut mode_count).0 == 0
+        {
+            let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+            let mut topo = DISPLAYCONFIG_TOPOLOGY_ID::default();
+            if QueryDisplayConfig(
+                QDC_DATABASE_CURRENT,
+                &mut path_count,
+                paths.as_mut_ptr(),
+                &mut mode_count,
+                modes.as_mut_ptr(),
+                Some(&mut topo),
+            )
+            .0 == 0
+            {
+                if topo == DISPLAYCONFIG_TOPOLOGY_INTERNAL {
+                    return "internal".to_string();
+                } else if topo == DISPLAYCONFIG_TOPOLOGY_CLONE {
+                    return "clone".to_string();
+                } else if topo == DISPLAYCONFIG_TOPOLOGY_EXTERNAL {
+                    return "external".to_string();
+                } else if topo == DISPLAYCONFIG_TOPOLOGY_EXTEND {
+                    return "extend".to_string();
+                }
+            }
+        }
+    }
+    "internal".to_string()
 }
 
 pub fn set_multi_display_topology(mode: &str) -> Result<()> {
@@ -496,37 +620,175 @@ pub fn apply_display_layout(positions: &[(String, i32, i32)]) -> Result<()> {
     }
 }
 
-/// Detaches a secondary display from the desktop.
+/// Detaches a secondary display cleanly via Windows 10/11 CCD `SetDisplayConfig`.
 pub fn disconnect_display(device_name: &str) -> Result<()> {
-    let dw = to_wide(device_name);
-    let mut dm = DEVMODEW {
-        dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-        dmFields: DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT,
-        dmPelsWidth: 0,
-        dmPelsHeight: 0,
-        ..Default::default()
-    };
-    let res = unsafe {
-        ChangeDisplaySettingsExW(
-            PCWSTR(dw.as_ptr()),
-            Some(&mut dm),
-            None,
-            CDS_UPDATEREGISTRY,
+    unsafe {
+        let mut path_count = 0u32;
+        let mut mode_count = 0u32;
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count).0 != 0
+        {
+            return Err(anyhow!(
+                "{}",
+                rws_core::t_cur("无法读取当前显示器路径", "無法讀取目前顯示器路徑", "Failed to query active display paths")
+            ));
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
             None,
         )
-    };
-    if res == DISP_CHANGE_SUCCESSFUL {
-        Ok(())
-    } else {
-        Err(anyhow!(
-            "{}",
-            rws_core::t_cur(
-                "断开该显示器失败（无法断开唯一的主显示器）",
-                "中斷此顯示器失敗（無法中斷唯一的主顯示器）",
-                "Failed to disconnect display (cannot detach sole primary display)",
-            )
-        ))
+        .0 != 0
+        {
+            return Err(anyhow!(
+                "{}",
+                rws_core::t_cur("读取显示器配置失败", "讀取顯示器設定失敗", "Failed to query display configuration")
+            ));
+        }
+        paths.truncate(path_count as usize);
+        modes.truncate(mode_count as usize);
+
+        if paths.len() <= 1 {
+            return Err(anyhow!(
+                "{}",
+                rws_core::t_cur("无法断开唯一的活动显示器", "無法中斷唯一的作用中顯示器", "Cannot disconnect the only active display")
+            ));
+        }
+
+        let mut remaining = Vec::with_capacity(paths.len());
+        let mut removed_any = false;
+        for p in paths {
+            let mut src_name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: p.sourceInfo.adapterId,
+                    id: p.sourceInfo.id,
+                },
+                viewGdiDeviceName: [0u16; 32],
+            };
+            let is_target = if DisplayConfigGetDeviceInfo(&mut src_name.header as *mut _) == 0 {
+                crate::reg::from_wide_slice(&src_name.viewGdiDeviceName)
+                    .eq_ignore_ascii_case(device_name)
+            } else {
+                false
+            };
+            if is_target {
+                removed_any = true;
+            } else {
+                remaining.push(p);
+            }
+        }
+        if !removed_any || remaining.is_empty() {
+            return Err(anyhow!(
+                "{}",
+                rws_core::t_cur(
+                    "未找到可断开的目标副显示器",
+                    "找不到可中斷的目標副顯示器",
+                    "Target secondary display not found or cannot be disconnected",
+                )
+            ));
+        }
+
+        let mut ret = SetDisplayConfig(
+            Some(&remaining),
+            Some(&modes),
+            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_ALLOW_CHANGES,
+        );
+        if ret != 0 {
+            // Fallback: let Windows CCD recompute modes for remaining paths cleanly
+            for p in &mut remaining {
+                p.sourceInfo.Anonymous.modeInfoIdx = 0xFFFF_FFFF;
+                p.targetInfo.Anonymous.modeInfoIdx = 0xFFFF_FFFF;
+            }
+            ret = SetDisplayConfig(
+                Some(&remaining),
+                None,
+                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_ALLOW_CHANGES,
+            );
+        }
+        if ret == 0 {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "{}",
+                rws_core::t_cur_owned(
+                    format!("断开该显示器失败（错误代码：0x{:08X}）", ret as u32),
+                    format!("中斷此顯示器失敗（錯誤代碼：0x{:08X}）", ret as u32),
+                    format!("Failed to disconnect display (0x{:08X})", ret as u32),
+                )
+            ))
+        }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct SoundSchemeItem {
+    pub key: String,
+    pub display_name: String,
+}
+
+/// Enumerates Windows sound schemes from `HKCU\AppEvents\Schemes\Names`.
+pub fn query_sound_schemes() -> Vec<SoundSchemeItem> {
+    let mut out = Vec::new();
+    for key in enum_subkeys(Hive::Hkcu, r"AppEvents\Schemes\Names") {
+        let raw = read_string(Hive::Hkcu, &format!(r"AppEvents\Schemes\Names\{}", key), "")
+            .unwrap_or_else(|| key.clone());
+        let label = if key.eq_ignore_ascii_case(".Default") {
+            rws_core::t_cur("Windows 默认", "Windows 預設", "Windows Default").to_string()
+        } else if key.eq_ignore_ascii_case(".None") {
+            rws_core::t_cur("无声", "無音效", "No Sounds").to_string()
+        } else if raw.starts_with('@') {
+            key.trim_start_matches('.').to_string()
+        } else {
+            raw
+        };
+        out.push(SoundSchemeItem {
+            key,
+            display_name: label,
+        });
+    }
+    if out.is_empty() {
+        out.push(SoundSchemeItem {
+            key: ".Default".into(),
+            display_name: rws_core::t_cur("Windows 默认", "Windows 預設", "Windows Default").into(),
+        });
+        out.push(SoundSchemeItem {
+            key: ".None".into(),
+            display_name: rws_core::t_cur("无声", "無音效", "No Sounds").into(),
+        });
+    }
+    out
+}
+
+/// Applies a Windows sound scheme by copying its event sound paths to `.Current` across all app events.
+pub fn apply_sound_scheme(scheme_key: &str) -> Result<()> {
+    write_string(Hive::Hkcu, r"AppEvents\Schemes", "", scheme_key)?;
+    let apps_root = r"AppEvents\Schemes\Apps";
+    for app in enum_subkeys(Hive::Hkcu, apps_root) {
+        let app_path = format!(r"{}\{}", apps_root, app);
+        for ev in enum_subkeys(Hive::Hkcu, &app_path) {
+            let ev_path = format!(r"{}\{}", app_path, ev);
+            let target_val = if scheme_key.eq_ignore_ascii_case(".None") {
+                String::new()
+            } else {
+                read_string(Hive::Hkcu, &format!(r"{}\{}", ev_path, scheme_key), "")
+                    .unwrap_or_default()
+            };
+            let _ = write_string(Hive::Hkcu, &format!(r"{}\.Current", ev_path), "", &target_val);
+        }
+    }
+    broadcast_setting_change("Sounds");
+    Ok(())
+}
+
+/// Opens classic Windows Sounds event configurator (`mmsys.cpl,,2`).
+pub fn open_sound_events_cpl() -> Result<()> {
+    crate::reg::shell_execute_open("control.exe", Some("mmsys.cpl,,2"))
 }
 
 /// Briefly shows large Windows-style monitor number overlays (`1`, `2`, `3`) on each physical screen.

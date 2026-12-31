@@ -209,6 +209,85 @@ pub fn query_bitlocker_recovery_key(drive: &str) -> Result<String> {
     }
 }
 
+/// Enables BitLocker encryption on `drive` (e.g. `"D:"`) using RecoveryPassword protector (safe on all editions/PCs).
+pub fn enable_bitlocker_drive(drive: &str) -> Result<String> {
+    let mp = drive.trim().replace('\'', "''");
+    let out = hidden_cmd("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &format!(
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $v=Enable-BitLocker -MountPoint '{}' -EncryptionMethod XtsAes128 -UsedSpaceOnly -RecoveryPasswordProtector -SkipHardwareTest -ErrorAction Stop; ($v.KeyProtector | Where-Object {{ $_.RecoveryPassword }} | Select-Object -First 1).RecoveryPassword",
+                mp
+            ),
+        ])
+        .output()?;
+    let txt = decode_cmd_output(&out.stdout).trim().to_string();
+    if out.status.success() {
+        Ok(if txt.is_empty() {
+            rws_core::t_cur_owned(
+                format!("已开始对驱动器 {} 开启 BitLocker 加密", drive),
+                format!("已開始對磁碟機 {} 開啟 BitLocker 加密", drive),
+                format!("Started enabling BitLocker encryption on {}", drive),
+            )
+        } else {
+            rws_core::t_cur_owned(
+                format!("已开启 {} 的 BitLocker 加密！请妥善保存恢复密钥：{}", drive, txt),
+                format!("已開啟 {} 的 BitLocker 加密！請妥善保存復原金鑰：{}", drive, txt),
+                format!("BitLocker enabled on {}! Save recovery key: {}", drive, txt),
+            )
+        })
+    } else {
+        let err = decode_cmd_output(&out.stderr).trim().to_string();
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("开启 {} BitLocker 失败：{}", drive, err),
+                format!("開啟 {} BitLocker 失敗：{}", drive, err),
+                format!("Failed to enable BitLocker on {}: {}", drive, err),
+            )
+        ))
+    }
+}
+
+/// Disables BitLocker encryption on `drive` (e.g. `"D:"`) and begins decryption.
+pub fn disable_bitlocker_drive(drive: &str) -> Result<String> {
+    let mp = drive.trim().replace('\'', "''");
+    let out = hidden_cmd("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &format!(
+                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Disable-BitLocker -MountPoint '{}' -ErrorAction Stop | Out-Null",
+                mp
+            ),
+        ])
+        .output()?;
+    if out.status.success() {
+        Ok(rws_core::t_cur_owned(
+            format!("已开始关闭并解密驱动器 {} 的 BitLocker", drive),
+            format!("已開始關閉並解密磁碟機 {} 的 BitLocker", drive),
+            format!("Started disabling and decrypting BitLocker on {}", drive),
+        ))
+    } else {
+        let err = decode_cmd_output(&out.stderr).trim().to_string();
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("关闭 {} BitLocker 失败：{}", drive, err),
+                format!("關閉 {} BitLocker 失敗：{}", drive, err),
+                format!("Failed to disable BitLocker on {}: {}", drive, err),
+            )
+        ))
+    }
+}
+
 // ============================================================================
 // 48–50. Windows Update Extras: Installed KB Uninstall, Metered Updates,
 //        Other MS Products, Delivery Optimization Bandwidth, Insider Channel

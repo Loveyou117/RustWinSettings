@@ -188,8 +188,7 @@ pub fn render_onboarding(
                 .child(
                     div()
                         .relative()
-                        .flex_1()
-                        .min_h_0()
+                        .h(px(460.0))
                         .w_full()
                         .overflow_hidden()
                         .child(

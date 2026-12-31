@@ -61,7 +61,7 @@ pub use system::{
 };
 pub use system_full::{
     AppNotifRule, DisplayAdvancedState, NotifAndShareState, PowerExtrasState, SoundExtrasState,
-    StorageCategoryItem,
+    SoundSchemeItem, StorageCategoryItem,
 };
 pub use user_media_full::{
     A11yExtrasState, GamingExtrasState, SignInOptionsState, TimeLangExtrasState,

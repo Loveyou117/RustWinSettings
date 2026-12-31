@@ -637,8 +637,7 @@ pub fn render_net_config_modal(
                 .child(
                     div()
                         .relative()
-                        .flex_1()
-                        .min_h_0()
+                        .h(px(450.0))
                         .w_full()
                         .overflow_hidden()
                         .child(
@@ -836,33 +835,38 @@ pub fn render_default_app_modal(
                                 )),
                         ),
                 )
-                .when(is_ucpd, |el| {
-                    el.child(
-                        div()
-                            .mx_5()
-                            .mt_3()
-                            .px_3()
-                            .py_2()
-                            .rounded(cx.theme().radius)
-                            .bg(cx.theme().primary.opacity(0.08))
-                            .border_1()
-                            .border_color(cx.theme().primary.opacity(0.28))
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(tr(
+                .child(
+                    div()
+                        .mx_5()
+                        .mt_3()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().primary.opacity(0.08))
+                        .border_1()
+                        .border_color(cx.theme().primary.opacity(0.28))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(if is_ucpd {
+                            tr(
                                 lang,
-                                "提示：Windows 11 系统内核保护浏览器与 PDF 默认关联，选择后将自动调用系统现代「打开方式」面板，选中目标应用并点「始终」即可生效。",
-                                "提示：Windows 11 系統核心保護瀏覽器與 PDF 預設關聯，選擇後將自動呼叫系統現代「開啟方式」面板，選中目標應用並點「永遠」即可生效。",
-                                "Note: Windows 11 protects browser & PDF defaults at kernel level. Clicking opens the modern Windows app chooser where you can click Always.",
-                            )),
-                    )
-                })
+                                "提示：Windows 11 内核对浏览器与 PDF 默认关联启用了保护；点击下方候选应用后将直接打开系统原生「默认应用」页，点击「设为默认值」即可永久生效。",
+                                "提示：Windows 11 核心對瀏覽器與 PDF 預設關聯啟用了保護；點擊下方候選應用程式後將直接開啟系統原生「預設應用程式」頁，點擊「設為預設值」即可永久生效。",
+                                "Note: Windows 11 protects browser & PDF defaults at kernel level. Clicking an app opens native Default Apps directly — click Set default to persist.",
+                            )
+                        } else {
+                            tr(
+                                lang,
+                                "提示：Windows 10/11 对文件默认关联启用了 UserChoice 签名保护；点击下方应用将直接跳转系统原生「默认应用」页完成永久更改。",
+                                "提示：Windows 10/11 對檔案預設關聯啟用了 UserChoice 簽章保護；點擊下方應用程式將直接跳轉系統原生「預設應用程式」頁完成永久變更。",
+                                "Note: Windows protects file associations with UserChoice hashes. Clicking opens native Default Apps to save your choice permanently.",
+                            )
+                        }),
+                )
                 .child(
                     div()
                         .relative()
-                        .flex_1()
-                        .min_h(px(200.0))
-                        .max_h(px(360.0))
+                        .h(px(300.0))
                         .w_full()
                         .overflow_hidden()
                         .child(
