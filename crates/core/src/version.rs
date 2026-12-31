@@ -41,6 +41,8 @@ pub const CURRENT_CHANGELOG: ChangelogEntry = ChangelogEntry {
         "修复账户页「高级账户登录设置 (netplwiz)」以及辅助功能「放大镜 / 讲述人 / 语音访问」点击后报 os error 740 权限提升失败的问题",
         "修复实时字幕、放大镜、讲述人、语音访问被用户手动关闭后，软件内开关状态不会自动回落关闭的问题（新增轻量级实时进程状态同步）",
         "修复隐私与安全性中「查找我的设备」「内核隔离 (HVCI)」「开发人员模式」以及防火墙操作因权限不足报错的问题",
+        "修复热更新在 Program Files 目录下因权限不足静默失败及未重启热键守护进程的问题：改为优先下载 portable.zip（体积缩小 3 倍，同步更新主程序与 rws-hotkey.exe）、无写权限时自动 UAC 提权替换并记录更新日志",
+        "修复管理员窗口获焦（UIPI 拦截）、系统卡顿/休眠唤醒（Windows 静默摘钩）或窗口标题不匹配导致 Win + I 偶尔唤醒默认 Windows 设置的问题：重构 <1µs 零阻塞钩子、30 秒无缝自愈、IPC/窗口标题模糊唤醒与启动自动提权自愈",
     ],
 };
 
@@ -71,6 +73,8 @@ pub const CURRENT_CHANGELOG_TW: ChangelogEntry = ChangelogEntry {
         "修復帳戶頁「進階帳戶登入設定 (netplwiz)」與協助工具「放大鏡 / 朗讀程式 / 語音存取」點擊報 os error 740 的問題",
         "修復即時字幕、放大鏡、朗讀程式、語音存取被手動關閉後，軟體內開關不會自動關閉的問題",
         "修復隱私權與安全性中「尋找我的裝置」「核心隔離 (HVCI)」「開發人員模式」及防火牆操作因權限不足報錯的問題",
+        "修復熱更新在 Program Files 目錄下因權限不足靜默失敗與未重啟快速鍵背景程式的問題：改為優先下載 portable.zip 同步更新主程式與 rws-hotkey.exe、無寫入權限時自動 UAC 提權替換並記錄更新日誌",
+        "修復管理員視窗獲焦（UIPI 攔截）、系統卡頓/休眠喚醒或視窗標題不符導致 Win + I 偶爾喚醒預設 Windows 設定的問題：重構 <1µs 零阻塞鉤子、30 秒無縫自癒與啟動自動提權自癒",
     ],
 };
 
@@ -101,6 +105,8 @@ pub const CURRENT_CHANGELOG_EN: ChangelogEntry = ChangelogEntry {
         "Fixed os error 740 elevation failures when opening Advanced Sign-in (netplwiz), Magnifier, Narrator, and Voice Access",
         "Fixed Accessibility tool switches (Live Captions, Magnifier, Narrator, Voice Access) not turning off automatically when closed manually by the user",
         "Fixed permission errors when toggling Find My Device, Core Isolation (HVCI), Developer Mode, and Firewall settings",
+        "Fixed hot-update silently failing in write-protected Program Files folders and leaving rws-hotkey.exe stopped: now prefers portable.zip (3x smaller, updates both RustWinSettings.exe and rws-hotkey.exe), auto-elevates swap script via UAC when needed, retries locks, and logs to updater.log",
+        "Fixed Win + I occasionally opening stock Windows Settings when elevated windows are focused (UIPI) or after sleep/lag hook eviction: refactored to a <1µs non-blocking hook, 30s seamless hook self-healing, IPC + substring window focus, ShellExecute launch, and startup elevated daemon auto-heal",
     ],
 };
 

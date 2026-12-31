@@ -1,9 +1,99 @@
 use anyhow::{Context, Result, anyhow};
 use rws_core::version::{APP_VERSION, GITHUB_OWNER, GITHUB_REPO, is_newer_version};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn updater_log_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("RustWinSettings").join("updater.log")
+}
+
+fn log_updater(msg: &str) {
+    let path = updater_log_path();
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{}] {}", ts, msg);
+    }
+}
+
+fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".rws_write_probe_{}", std::process::id()));
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn is_hotkey_running_now() -> bool {
+    Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq rws-hotkey.exe", "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("rws-hotkey.exe"))
+        .unwrap_or(false)
+}
+
+fn launch_cmd_script(script_path: &Path, elevate: bool) -> Result<()> {
+    let args = format!("/C \"\"{}\"", script_path.display());
+    if !elevate {
+        Command::new("cmd.exe")
+            .args(["/C", &script_path.to_string_lossy()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        return Ok(());
+    }
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    use windows::core::PCWSTR;
+
+    let to_wide = |s: &str| -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    };
+    let verb = to_wide("runas");
+    let file = to_wide("cmd.exe");
+    let params = to_wide(&format!("/C \"{}\"", script_path.display()));
+    let h = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR(params.as_ptr()),
+            PCWSTR::null(),
+            SW_HIDE,
+        )
+    };
+    if (h.0 as isize) > 32 {
+        Ok(())
+    } else {
+        log_updater(&format!("ShellExecuteW runas failed: code={} args={}", h.0 as isize, args));
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "需要管理员权限才能更新 Program Files 中的程序，已取消更新",
+                "需要系統管理員權限才能更新 Program Files 中的程式，已取消更新",
+                "Administrator permission is required to update files in Program Files",
+            )
+        ))
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ReleaseAsset {
@@ -197,7 +287,9 @@ where
     Ok(hex)
 }
 
-/// Select the best hot-update asset for `RustWinSettings` (prefers portable zip or standalone exe, fallback setup).
+/// Select the best hot-update asset for `RustWinSettings`:
+/// Prefer `portable.zip` (~3x smaller AND updates BOTH `RustWinSettings.exe` and `rws-hotkey.exe`!),
+/// then fallback to standalone `.exe`, then `setup.exe`.
 pub fn pick_self_update_asset(release: &ReleaseInfo) -> Option<&ReleaseAsset> {
     let is_arm = cfg!(target_arch = "aarch64");
     let arch_filter = |name: &str| {
@@ -214,12 +306,12 @@ pub fn pick_self_update_asset(release: &ReleaseInfo) -> Option<&ReleaseAsset> {
         .iter()
         .find(|a| {
             let l = a.name.to_lowercase();
-            arch_filter(&l) && l.ends_with(".exe") && !l.contains("setup")
+            arch_filter(&l) && l.ends_with(".zip")
         })
         .or_else(|| {
             release.assets.iter().find(|a| {
                 let l = a.name.to_lowercase();
-                arch_filter(&l) && l.ends_with(".zip")
+                arch_filter(&l) && l.ends_with(".exe") && !l.contains("setup")
             })
         })
         .or_else(|| {
@@ -253,7 +345,9 @@ where
     let temp_dir = std::env::temp_dir().join("rws-update");
     std::fs::create_dir_all(&temp_dir)?;
     let downloaded_path = temp_dir.join(&asset.name);
+    log_updater(&format!("Starting hot update to {} using asset {}", release.tag, asset.name));
     let actual_sha = download_file_with_progress(&asset.download_url, &downloaded_path, &mut on_progress)?;
+    log_updater(&format!("Downloaded {} sha256={}", asset.name, actual_sha));
 
     // Optional SHA256 verification if SHA256SUMS.txt exists
     if let Some(sums) = release
@@ -300,27 +394,38 @@ where
         })?
         .to_path_buf();
 
+    let needs_elevation = !dir_is_writable(&install_dir);
+    let was_hotkey_running = is_hotkey_running_now();
+    let log_file = updater_log_path();
+    log_updater(&format!(
+        "install_dir={} needs_elevation={} was_hotkey_running={}",
+        install_dir.display(),
+        needs_elevation,
+        was_hotkey_running
+    ));
+
     let name_l = asset.name.to_lowercase();
     if name_l.contains("setup") && name_l.ends_with(".exe") {
-        // Run setup installer, wait, then delete installer
         let script_path = temp_dir.join("apply_setup.cmd");
         let script = format!(
             "@echo off\r\n\
+             chcp 65001 >nul\r\n\
+             echo [setup] Starting silent installer >> \"{}\"\r\n\
              timeout /t 1 /nobreak >nul\r\n\
              taskkill /F /IM RustWinSettings.exe >nul 2>&1\r\n\
              taskkill /F /IM rws-hotkey.exe >nul 2>&1\r\n\
-             \"{}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\n\
+             \"{}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART >> \"{}\" 2>&1\r\n\
              del /F /Q \"{}\"\r\n\
              start \"\" \"{}\"\r\n\
              del /F /Q \"%~f0\"\r\n",
+            log_file.display(),
             downloaded_path.display(),
+            log_file.display(),
             downloaded_path.display(),
             current_exe.display()
         );
         std::fs::write(&script_path, script)?;
-        Command::new("cmd")
-            .args(["/C", "start", "/MIN", "", &script_path.to_string_lossy()])
-            .spawn()?;
+        launch_cmd_script(&script_path, needs_elevation)?;
         return Ok(());
     }
 
@@ -368,33 +473,56 @@ where
     let script_path = temp_dir.join("hot_swap.cmd");
     let mut script = format!(
         "@echo off\r\n\
+         chcp 65001 >nul\r\n\
+         set \"LOG={}\"\r\n\
+         echo [swap] Starting hot_swap for {} >> \"%LOG%\"\r\n\
          timeout /t 1 /nobreak >nul\r\n\
          taskkill /F /IM RustWinSettings.exe >nul 2>&1\r\n\
          taskkill /F /IM rws-hotkey.exe >nul 2>&1\r\n\
-         timeout /t 1 /nobreak >nul\r\n\
-         move /Y \"{}\" \"{}\"\r\n",
+         set \"OK=0\"\r\n\
+         for /L %%i in (1,1,15) do (\r\n\
+           move /Y \"{}\" \"{}\" >> \"%LOG%\" 2>&1 && (set \"OK=1\" & goto :main_done)\r\n\
+           timeout /t 1 /nobreak >nul\r\n\
+         )\r\n\
+         :main_done\r\n\
+         echo [swap] Main binary swap OK=%OK% >> \"%LOG%\"\r\n",
+        log_file.display(),
+        release.tag,
         new_exe_path.display(),
         current_exe.display()
     );
     if let Some(hk) = hotkey_new {
         script.push_str(&format!(
-            "move /Y \"{}\" \"{}\"\r\n",
+            "set \"HK_OK=0\"\r\n\
+             for /L %%i in (1,1,10) do (\r\n\
+               move /Y \"{}\" \"{}\" >> \"%LOG%\" 2>&1 && (set \"HK_OK=1\" & goto :hk_done)\r\n\
+               timeout /t 1 /nobreak >nul\r\n\
+             )\r\n\
+             :hk_done\r\n\
+             echo [swap] Hotkey daemon swap HK_OK=%HK_OK% >> \"%LOG%\"\r\n",
             hk.display(),
             hotkey_dst.display()
         ));
     }
+    if was_hotkey_running && hotkey_dst.exists() {
+        script.push_str(&format!(
+            "echo [swap] Restarting rws-hotkey.exe >> \"%LOG%\"\r\n\
+             start \"\" \"{}\"\r\n",
+            hotkey_dst.display()
+        ));
+    }
     script.push_str(&format!(
-        "start \"\" \"{}\"\r\n\
-         rmdir /S /Q \"{}\"\r\n\
+        "echo [swap] Relaunching RustWinSettings.exe >> \"%LOG%\"\r\n\
+         start \"\" \"{}\"\r\n\
+         rmdir /S /Q \"{}\" >nul 2>&1\r\n\
          del /F /Q \"%~f0\"\r\n",
         current_exe.display(),
         temp_dir.join("extracted").display()
     ));
 
     std::fs::write(&script_path, script)?;
-    Command::new("cmd")
-        .args(["/C", "start", "/MIN", "", &script_path.to_string_lossy()])
-        .spawn()?;
+    launch_cmd_script(&script_path, needs_elevation)?;
+    log_updater("Swapper script launched successfully");
     Ok(())
 }
 
@@ -438,7 +566,7 @@ mod tests {
             is_newer: true,
         };
         let best = pick_self_update_asset(&rel).unwrap();
-        assert_eq!(best.name, "RustWinSettings-0.1.0-x64.exe");
+        assert_eq!(best.name, "RustWinSettings-0.1.0-x64-portable.zip");
     }
 
     #[test]

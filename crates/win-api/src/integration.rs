@@ -7,15 +7,18 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SW_RESTORE,
-    SetForegroundWindow, ShowWindow, SystemParametersInfoW,
+    EnumWindows, GetWindowTextW, IsIconic, IsWindowVisible, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE,
+    SPIF_UPDATEINIFILE, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    SystemParametersInfoW,
 };
-use windows::core::PCWSTR;
+use windows::core::{BOOL, PCWSTR};
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const HOTKEY_RUN_NAME: &str = "RustWinSettingsHotkey";
@@ -47,16 +50,16 @@ pub fn daemon_exe_path() -> Option<PathBuf> {
     Some(exe.parent()?.join("rws-hotkey.exe"))
 }
 
-pub fn is_hotkey_daemon_running() -> bool {
+fn find_hotkey_daemon_pid() -> Option<u32> {
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
+            return None;
         };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        let mut found = false;
+        let mut found = None;
         if Process32FirstW(snap, &mut entry).is_ok() {
             loop {
                 let end = entry
@@ -66,7 +69,7 @@ pub fn is_hotkey_daemon_running() -> bool {
                     .unwrap_or(entry.szExeFile.len());
                 let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
                 if name == "rws-hotkey.exe" {
-                    found = true;
+                    found = Some(entry.th32ProcessID);
                     break;
                 }
                 if Process32NextW(snap, &mut entry).is_err() {
@@ -76,6 +79,63 @@ pub fn is_hotkey_daemon_running() -> bool {
         }
         let _ = CloseHandle(snap);
         found
+    }
+}
+
+pub fn is_hotkey_daemon_running() -> bool {
+    find_hotkey_daemon_pid().is_some()
+}
+
+pub fn is_hotkey_daemon_elevated() -> bool {
+    let Some(pid) = find_hotkey_daemon_pid() else {
+        return false;
+    };
+    unsafe {
+        let Ok(proc_h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut token = HANDLE::default();
+        let mut elevated = false;
+        if OpenProcessToken(proc_h, TOKEN_QUERY, &mut token).is_ok() {
+            let mut elev = TOKEN_ELEVATION::default();
+            let mut ret_len = 0u32;
+            if GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut elev as *mut _ as *mut _),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut ret_len,
+            )
+            .is_ok()
+            {
+                elevated = elev.TokenIsElevated != 0;
+            }
+            let _ = CloseHandle(token);
+        }
+        let _ = CloseHandle(proc_h);
+        elevated
+    }
+}
+
+/// Auto-heals the Win+I hotkey daemon on app startup:
+/// 1. If `intercept_win_i` is enabled and `rws-hotkey.exe` isn't running, starts it.
+/// 2. If `RustWinSettings.exe` is elevated and `rws-hotkey.exe` is running non-elevated,
+///    restarts it elevated so Windows UIPI never blocks Win+I on elevated windows (e.g. Argus/TaskMgr)!
+/// 3. If `autostart_hotkey` is enabled and we're elevated, upgrades legacy HKCU\Run to the elevated
+///    Scheduled Task (`RunLevel=HIGHEST`).
+pub fn ensure_hotkey_daemon_healthy(intercept_win_i: bool, autostart_hotkey: bool) {
+    let we_are_admin = crate::reg::is_current_process_elevated();
+    if autostart_hotkey && we_are_admin && !has_elevated_hotkey_task() {
+        let _ = set_hotkey_autostart(true);
+    }
+    if intercept_win_i {
+        if !is_hotkey_daemon_running() {
+            let _ = start_hotkey_daemon();
+        } else if we_are_admin && !is_hotkey_daemon_elevated() {
+            let _ = stop_hotkey_daemon();
+            std::thread::sleep(Duration::from_millis(120));
+            let _ = start_hotkey_daemon();
+        }
     }
 }
 
@@ -378,14 +438,38 @@ fn ipc_port_file() -> PathBuf {
     std::env::temp_dir().join("RustWinSettings.ipc.port")
 }
 
+unsafe extern "system" fn enum_find_rws_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let visible = unsafe { IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() };
+    if !visible {
+        return BOOL(1);
+    }
+    let mut buf = [0u16; 256];
+    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if len > 0 {
+        let title = String::from_utf16_lossy(&buf[..len as usize]);
+        if title.contains("RustWinSettings") {
+            let out = unsafe { &mut *(lparam.0 as *mut HWND) };
+            *out = hwnd;
+            return BOOL(0);
+        }
+    }
+    BOOL(1)
+}
+
 pub fn bring_existing_window_to_front() {
-    let title_w = to_wide("RustWinSettings");
-    if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(title_w.as_ptr())) } {
-        if !hwnd.0.is_null() {
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-                let _ = SetForegroundWindow(hwnd);
+    let mut found = HWND::default();
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_find_rws_window),
+            LPARAM(&mut found as *mut HWND as isize),
+        );
+        if !found.0.is_null() {
+            if IsIconic(found).as_bool() {
+                let _ = ShowWindow(found, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(found, SW_SHOWNORMAL);
             }
+            let _ = SetForegroundWindow(found);
         }
     }
 }

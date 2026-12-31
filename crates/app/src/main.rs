@@ -126,6 +126,11 @@ fn main() {
             app::bind_keys(cx);
 
             let mut cfg = AppConfig::load();
+            let heal_hotkey = cfg.intercept_win_i;
+            let heal_autostart = cfg.autostart_hotkey_daemon;
+            std::thread::spawn(move || {
+                integration::ensure_hotkey_daemon_healthy(heal_hotkey, heal_autostart);
+            });
             rws_core::set_active_lang(rws_core::ResolvedLang::from_pref(cfg.language));
             let caps = query_windows_capabilities();
             if !caps.supports_mica

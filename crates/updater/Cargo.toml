@@ -9,4 +9,5 @@ anyhow.workspace = true
 rws-core = { path = "../core" }
 sha2.workspace = true
 ureq.workspace = true
+windows.workspace = true
 zip.workspace = true

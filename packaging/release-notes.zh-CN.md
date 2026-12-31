@@ -38,6 +38,8 @@
 - 修复账户页「高级账户登录设置 (`netplwiz`)」及辅助功能「放大镜 / 讲述人 / 语音访问」点击后报 `os error 740` 权限提升失败的问题。
 - 修复辅助功能「实时字幕 / 放大镜 / 讲述人 / 语音访问」被用户手动关闭程序后，软件内对应开关不会自动关闭的问题（新增轻量级实时进程状态同步）。
 - 修复隐私和安全性中「查找我的设备」「内核隔离 (HVCI)」「开发人员模式」及防火墙相关设置因权限不足报错的问题。
+- **修复热更新在 `Program Files` 安装目录下静默失败及未重启热键守护的问题**：热更新改为优先拉取 `portable.zip`（体积缩小 3 倍，且同步更新 `RustWinSettings.exe` 与 `rws-hotkey.exe`），目录无写权限时自动 UAC 提权替换，支持 15 次文件锁重试、更新后自动恢复 `rws-hotkey.exe`，并记录日志到 `%LOCALAPPDATA%\RustWinSettings\updater.log`。
+- **修复 `Win + I` 偶尔唤醒默认 Windows 设置的问题**：彻底解决管理员窗口获焦时 UIPI 拦截、系统卡顿/休眠唤醒后 `WH_KEYBOARD_LL` 被静默摘钩以及窗口标题不匹配问题——重构为 `<1µs` 零阻塞键盘钩子 + 30 秒无缝自愈定时器 + IPC/窗口标题模糊聚焦 + `ShellExecuteW` 拉起 + 启动自动提权自愈守护进程，并输出诊断日志到 `%LOCALAPPDATA%\RustWinSettings\hotkey.log`。
 
 ## 📦 下载文件说明
 
