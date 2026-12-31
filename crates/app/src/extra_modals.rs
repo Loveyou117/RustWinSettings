@@ -581,11 +581,147 @@ pub fn render_change_pwd_modal(
                                         })
                                         .await;
                                     let _ = this.update(cx, |this, cx| match res {
-                                        Ok(m) => this.toast_ok(m, cx),
+                                        Ok(m) => {
+                                            this.refresh_hello_detail(cx);
+                                            this.toast_ok(m, cx);
+                                        }
                                         Err(e) => this.toast_err(format!("{}", e), cx),
                                     });
                                 })
                                 .detach();
+                            }),
+                        )),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Modal: Interactive WinBio Fingerprint Enrollment Wizard (in-app, zero Windows Settings redirect)
+pub fn render_fp_enroll_modal(
+    app: &mut SettingsApp,
+    _window: &mut Window,
+    cx: &mut Context<SettingsApp>,
+) -> AnyElement {
+    let Some(st) = app.fp_enroll_modal.clone() else {
+        return div().into_any_element();
+    };
+    let lang = app.lang();
+    let modal_r = px(app.config.modal_radius_px());
+    let pct = if st.done && st.error.is_none() {
+        100.0
+    } else {
+        ((st.samples as f32) * 16.0).clamp(8.0, 92.0)
+    };
+
+    div()
+        .id("fp-enroll-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(gpui_kit::black().opacity(0.55))
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_6()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            v_flex()
+                .id("fp-enroll-modal")
+                .w(px(460.0))
+                .rounded(modal_r)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .shadow_2xl()
+                .overflow_hidden()
+                .child(
+                    v_flex()
+                        .px_5()
+                        .py_4()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(tr(
+                                    lang,
+                                    "指纹识别录入向导 (Windows Hello)",
+                                    "指紋辨識登錄精靈 (Windows Hello)",
+                                    "Fingerprint Enrollment (Windows Hello)",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(st.sensor_name.clone()),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .p_5()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().foreground)
+                                .child(st.status_text.clone()),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(8.0))
+                                .rounded_full()
+                                .bg(cx.theme().secondary)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(pct / 100.0))
+                                        .rounded_full()
+                                        .bg(if st.error.is_some() {
+                                            cx.theme().danger
+                                        } else {
+                                            cx.theme().primary
+                                        }),
+                                ),
+                        )
+                        .when_some(st.error.clone(), |col, err| {
+                            col.child(
+                                div()
+                                    .p_3()
+                                    .rounded(cx.theme().radius)
+                                    .bg(cx.theme().danger.opacity(0.10))
+                                    .border_1()
+                                    .border_color(cx.theme().danger.opacity(0.35))
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(err),
+                            )
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .px_5()
+                        .py_3p5()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .justify_end()
+                        .child(subtle_action_button(
+                            "fp-enroll-close",
+                            if st.done {
+                                tr(lang, "完成", "完成", "Done")
+                            } else {
+                                tr(lang, "取消", "取消", "Cancel")
+                            },
+                            None,
+                            cx,
+                            cx.listener(|this, _, _, cx| {
+                                this.fp_enroll_modal = None;
+                                cx.notify();
                             }),
                         )),
                 ),

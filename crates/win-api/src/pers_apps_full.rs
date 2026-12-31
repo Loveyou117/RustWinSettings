@@ -15,7 +15,8 @@ use windows::Win32::UI::Shell::{
     ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA, ASSOCF_NONE,
     ASSOCSTR_FRIENDLYAPPNAME, AssocQueryStringW, DESKTOP_SLIDESHOW_OPTIONS, DSO_SHUFFLEIMAGES,
     DesktopWallpaper, IDesktopWallpaper, IShellItemArray, SHAppBarMessage, SHCNE_ASSOCCHANGED,
-    SHCNF_IDLIST, SHChangeNotify, SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
+    SHCNF_IDLIST, SHChangeNotify, SHCreateShellItemArrayFromIDLists, SHObjectProperties,
+    SHOP_FILEPATH, SHParseDisplayName,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HWND_BROADCAST, SMTO_ABORTIFHUNG, SPI_SETCURSORS, SPI_SETSCREENSAVEACTIVE,
@@ -928,35 +929,324 @@ pub fn query_candidate_apps_for_assoc(target: &str) -> Vec<DefaultAppCandidate> 
     out
 }
 
-/// Applies a chosen default handler or opens Windows's native Default Apps page / app-specific defaults
-/// directly via `IApplicationActivationManager` (bypassing our `ms-settings:` override AND avoiding the
-/// elevated `OpenWith.exe` "Just once" limitation!).
+const DEFAULT_ASSOC_POLICY_KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows\System";
+const DEFAULT_ASSOC_POLICY_VAL: &str = "DefaultAssociationsConfiguration";
+
+fn default_assoc_xml_path() -> std::path::PathBuf {
+    let prog_data = std::env::var_os("ProgramData")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\ProgramData"));
+    prog_data.join("RustWinSettings").join("DefaultAssociations.xml")
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn extract_xml_attr(tag: &str, attr: &str) -> Option<String> {
+    let needle = format!("{}=\"", attr);
+    let start = tag.find(&needle)? + needle.len();
+    let rest = &tag[start..];
+    let end = rest.find('"')?;
+    Some(xml_unescape(&rest[..end]))
+}
+
+/// Pure XML helper that preserves existing `<Association ... />` entries and updates or inserts
+/// the target `(identifier, prog_id, app_name)` entry cleanly.
+pub fn upsert_default_assoc_xml(
+    existing_xml: &str,
+    identifier: &str,
+    prog_id: &str,
+    app_name: &str,
+) -> String {
+    let mut entries: Vec<(String, String, String)> = Vec::new();
+    for line in existing_xml.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("<Association ") {
+            if let (Some(id), Some(pid)) = (
+                extract_xml_attr(trimmed, "Identifier"),
+                extract_xml_attr(trimmed, "ProgId"),
+            ) {
+                let app = extract_xml_attr(trimmed, "ApplicationName").unwrap_or_default();
+                if !id.eq_ignore_ascii_case(identifier) {
+                    entries.push((id, pid, app));
+                }
+            }
+        }
+    }
+    entries.push((
+        identifier.to_string(),
+        prog_id.to_string(),
+        app_name.to_string(),
+    ));
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<DefaultAssociations>\r\n");
+    for (id, pid, app) in entries {
+        out.push_str(&format!(
+            "  <Association Identifier=\"{}\" ProgId=\"{}\" ApplicationName=\"{}\" />\r\n",
+            xml_escape(&id),
+            xml_escape(&pid),
+            xml_escape(&app),
+        ));
+    }
+    out.push_str("</DefaultAssociations>\r\n");
+    out
+}
+
+/// Checks whether a file extension or protocol currently has a Windows `UserChoice` / `UserChoiceLatest` lock.
+pub fn has_user_choice_lock(target: &str) -> bool {
+    let t = target.trim();
+    if t.starts_with('.') {
+        let k1 = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\UserChoice", t);
+        let k2 = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\UserChoiceLatest", t);
+        read_string(Hive::Hkcu, &k1, "ProgId").is_some()
+            || read_string(Hive::Hkcu, &k2, "ProgId").is_some()
+            || crate::reg::key_exists(Hive::Hkcu, &k1)
+            || crate::reg::key_exists(Hive::Hkcu, &k2)
+    } else {
+        let k1 = format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{}\UserChoice", t);
+        let k2 = format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{}\UserChoiceLatest", t);
+        read_string(Hive::Hkcu, &k1, "ProgId").is_some()
+            || read_string(Hive::Hkcu, &k2, "ProgId").is_some()
+            || crate::reg::key_exists(Hive::Hkcu, &k1)
+            || crate::reg::key_exists(Hive::Hkcu, &k2)
+    }
+}
+
+/// Queries the current friendly handler name for any arbitrary file extension or URI scheme.
+pub fn query_assoc_current_friendly(target: &str) -> String {
+    let t = target.trim();
+    let raw = if t.starts_with('.') {
+        read_string(
+            Hive::Hkcu,
+            &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\UserChoice", t),
+            "ProgId",
+        )
+        .or_else(|| {
+            read_string(
+                Hive::Hkcu,
+                &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{}\UserChoiceLatest\ProgId", t),
+                "ProgId",
+            )
+        })
+        .or_else(|| read_string(Hive::Hkcu, &format!(r"Software\Classes\{}", t), ""))
+        .or_else(|| read_string(Hive::Hkcr, t, ""))
+    } else {
+        read_string(
+            Hive::Hkcu,
+            &format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{}\UserChoice", t),
+            "ProgId",
+        )
+        .or_else(|| {
+            read_string(
+                Hive::Hkcu,
+                &format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{}\UserChoiceLatest\ProgId", t),
+                "ProgId",
+            )
+        })
+    };
+    match raw {
+        Some(p) if !p.trim().is_empty() => resolve_friendly_prog_id(&p),
+        _ => rws_core::t_cur("系统默认", "系統預設", "System Default").to_string(),
+    }
+}
+
+/// Returns true if the current Windows edition supports the official `DefaultAssociationsConfiguration` GPO.
+pub fn supports_default_assoc_policy() -> bool {
+    let ed = read_string(
+        Hive::Hklm,
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "EditionID",
+    )
+    .unwrap_or_default()
+    .to_lowercase();
+    !ed.is_empty() && !ed.starts_with("core")
+}
+
+/// Lists associations currently stored in our official `DefaultAssociationsConfiguration` XML policy.
+pub fn query_managed_default_assocs() -> Vec<(String, String)> {
+    let Some(policy_path) =
+        read_string(Hive::Hklm, DEFAULT_ASSOC_POLICY_KEY, DEFAULT_ASSOC_POLICY_VAL)
+    else {
+        return Vec::new();
+    };
+    let expected = default_assoc_xml_path();
+    if !Path::new(&policy_path).exists()
+        || !policy_path.eq_ignore_ascii_case(&expected.to_string_lossy())
+    {
+        return Vec::new();
+    }
+    let Ok(xml) = std::fs::read_to_string(&expected) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in xml.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("<Association ") {
+            if let Some(id) = extract_xml_attr(trimmed, "Identifier") {
+                let app = extract_xml_attr(trimmed, "ApplicationName")
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        extract_xml_attr(trimmed, "ProgId")
+                            .map(|p| resolve_friendly_prog_id(&p))
+                    })
+                    .unwrap_or_default();
+                out.push((id, app));
+            }
+        }
+    }
+    out
+}
+
+/// Removes the RustWinSettings-managed `DefaultAssociationsConfiguration` policy cleanly.
+pub fn clear_default_assoc_policy() -> Result<()> {
+    let _ = delete_value(Hive::Hklm, DEFAULT_ASSOC_POLICY_KEY, DEFAULT_ASSOC_POLICY_VAL);
+    let xml_p = default_assoc_xml_path();
+    if xml_p.exists() {
+        let _ = std::fs::remove_file(&xml_p);
+    }
+    Ok(())
+}
+
+/// Directly binds an unlocked file extension via `HKCU\Software\Classes\<ext>` + `SHChangeNotify`.
+pub fn apply_direct_hkcu_class_assoc(ext: &str, prog_id: &str) -> Result<()> {
+    let clean_ext = if ext.starts_with('.') {
+        ext.to_string()
+    } else {
+        format!(".{}", ext)
+    };
+    write_string(Hive::Hkcu, &format!(r"Software\Classes\{}", clean_ext), "", prog_id)?;
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+    Ok(())
+}
+
+/// Opens the official Windows File Properties dialog (`SHObjectProperties`) for a sample file of
+/// extension `ext`, letting the user click "Change... -> Set default" immediately without jumping
+/// to the Windows Settings app.
+pub fn open_file_properties_for_ext(ext: &str) -> Result<()> {
+    let clean_ext = if ext.starts_with('.') {
+        ext.to_string()
+    } else {
+        format!(".{}", ext)
+    };
+    let dir = std::env::temp_dir().join("RustWinSettings");
+    std::fs::create_dir_all(&dir)?;
+    let sample = dir.join(format!("default_assoc_sample{}", clean_ext));
+    if !sample.exists() {
+        std::fs::write(&sample, b"")?;
+    }
+    let w = to_wide(&sample.to_string_lossy());
+    let ok = unsafe { SHObjectProperties(None, SHOP_FILEPATH, PCWSTR(w.as_ptr()), PCWSTR::null()) };
+    if ok.as_bool() {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "打开系统文件属性窗口失败",
+                "開啟系統檔案屬性視窗失敗",
+                "Failed to open Windows file properties dialog",
+            )
+        ))
+    }
+}
+
+/// Applies a chosen default handler in-app WITHOUT redirecting to Windows Settings:
+/// - Unlocked file extensions -> immediate `HKCU\Software\Classes` binding + `SHChangeNotify`.
+/// - Locked extensions/protocols on Pro/Enterprise -> official `DISM` + `DefaultAssociationsConfiguration` XML policy.
 pub fn apply_default_app_choice(target_ext_or_uri: &str, prog_id: &str) -> Result<String> {
+    let target = target_ext_or_uri.trim();
     let friendly = resolve_friendly_prog_id(prog_id);
-    // Windows 10/11 enforces cryptographic UserChoice hashes on all extensions & UCPD kernel protection
-    // on http/https/.pdf. Opening the native Default Apps page directly via IApplicationActivationManager
-    // lets the user click "Set default" ONCE and persist permanently (never trapped in "Just once" OpenWith!).
-    let target_l = target_ext_or_uri.to_lowercase();
-    if matches!(target_l.as_str(), "http" | "https") {
-        // Try jumping directly to that registered browser's default-app page inside Windows Settings
-        let page_arg = format!("page=SettingsPageAppsDefaults&target=SettingsPageAppsDefaults&registeredAppMachine={}", friendly);
-        open_native_settings_page(&page_arg)?;
+
+    // Layer 1: Unlocked file extension -> immediate in-app binding, zero popups!
+    if target.starts_with('.') && !has_user_choice_lock(target) {
+        apply_direct_hkcu_class_assoc(target, prog_id)?;
         return Ok(rws_core::t_cur_owned(
-            format!("已直接打开系统默认应用设置，选中「{}」点击「设为默认值」即可永久生效", friendly),
-            format!("已直接開啟系統預設應用程式設定，選取「{}」點擊「設為預設值」即可永久生效", friendly),
-            format!("Opened native Default Apps — select \"{}\" and click Set default", friendly),
+            format!("已直接将 {} 的默认应用更改为「{}」并立即生效", target, friendly),
+            format!("已直接將 {} 的預設應用程式變更為「{}」並立即生效", target, friendly),
+            format!("Set default app for {} to \"{}\" immediately", target, friendly),
         ));
     }
 
-    open_native_settings_page("page=SettingsPageAppsDefaults")?;
+    // Layer 2: Official Enterprise DefaultAssociationsConfiguration XML + DISM (Win Pro/Enterprise/Edu)
+    if !supports_default_assoc_policy() {
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "当前为 Windows 家庭版，不支持企业策略 XML 写入；文件类型可点击「立即生效（文件属性）」修改，浏览器关联可使用底部「系统默认应用」",
+                "目前為 Windows 家用版，不支援企業原則 XML 寫入；檔案類型可點擊「立即生效（檔案屬性）」修改，瀏覽器關聯可使用底部「系統預設應用程式」",
+                "Windows Home does not enforce DefaultAssociationsConfiguration policy; use File Properties (for file types) or optional System Default Apps",
+            )
+        ));
+    }
+
+    let xml_path = default_assoc_xml_path();
+    if let Some(parent) = xml_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    // Seed clean baseline from existing managed XML or DISM export
+    let existing_xml = if xml_path.exists() {
+        std::fs::read_to_string(&xml_path).unwrap_or_default()
+    } else {
+        let tmp_export = std::env::temp_dir().join("rws_dism_export_assoc.xml");
+        let _ = std::fs::remove_file(&tmp_export);
+        let _ = hidden_cmd("dism")
+            .args([
+                "/Online",
+                &format!("/Export-DefaultAppAssociations:{}", tmp_export.display()),
+            ])
+            .output();
+        let seeded = std::fs::read_to_string(&tmp_export).unwrap_or_default();
+        let _ = std::fs::remove_file(&tmp_export);
+        seeded
+    };
+
+    let updated_xml = upsert_default_assoc_xml(&existing_xml, target, prog_id, &friendly);
+    std::fs::write(&xml_path, updated_xml.as_bytes())?;
+
+    // Write official Group Policy key + import via DISM
+    write_string(
+        Hive::Hklm,
+        DEFAULT_ASSOC_POLICY_KEY,
+        DEFAULT_ASSOC_POLICY_VAL,
+        &xml_path.to_string_lossy(),
+    )?;
+    let _ = hidden_cmd("dism")
+        .args([
+            "/Online",
+            &format!("/Import-DefaultAppAssociations:{}", xml_path.display()),
+        ])
+        .output();
+
     Ok(rws_core::t_cur_owned(
-        format!("已打开系统默认应用设置页，请搜索 {} 并选择「{}」完成永久更改", target_ext_or_uri, friendly),
-        format!("已開啟系統預設應用程式設定頁，請搜尋 {} 並選擇「{}」完成永久變更", target_ext_or_uri, friendly),
-        format!("Opened native Default Apps — search {} and choose \"{}\" to persist", target_ext_or_uri, friendly),
+        format!(
+            "已通过官方默认关联策略将 {} 设为「{}」（下次登录 Windows 时生效，无需跳转系统设置）",
+            target, friendly
+        ),
+        format!(
+            "已透過官方預設關聯原則將 {} 設為「{}」（下次登入 Windows 時生效，無需跳轉系統設定）",
+            target, friendly
+        ),
+        format!(
+            "Saved official default association policy ({} → {}); applies at next Windows sign-in",
+            target, friendly
+        ),
     ))
 }
 
-/// Launches Windows's official native Default Apps page directly (bypassing our `ms-settings:` override).
+/// Optional explicit fallback: launches Windows's official native Default Apps page ONLY when user asks.
 pub fn open_default_app_chooser(_target_ext_or_uri: &str) -> Result<()> {
     open_native_settings_page("page=SettingsPageAppsDefaults")
 }
@@ -1197,5 +1487,16 @@ mod tests {
         assert!(!themes.is_empty(), "should find built-in Windows .theme files");
         let feats = query_optional_features_fast_registry();
         assert!(!feats.is_empty(), "CBS CapabilityIndex registry should return optional features");
+    }
+
+    #[test]
+    fn upserts_default_associations_xml_cleanly() {
+        let base = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<DefaultAssociations>\r\n  <Association Identifier=\".pdf\" ProgId=\"MSEdgePDF\" ApplicationName=\"Microsoft Edge\" />\r\n  <Association Identifier=\".txt\" ProgId=\"txtfile\" ApplicationName=\"Notepad\" />\r\n</DefaultAssociations>\r\n";
+        let updated = upsert_default_assoc_xml(base, ".pdf", "ChromeHTML", "Google Chrome & Co");
+        assert!(updated.contains("Identifier=\".txt\" ProgId=\"txtfile\""));
+        assert!(!updated.contains("MSEdgePDF"));
+        assert!(updated.contains("Identifier=\".pdf\" ProgId=\"ChromeHTML\" ApplicationName=\"Google Chrome &amp; Co\""));
+        let added = upsert_default_assoc_xml(&updated, "https", "ChromeHTML", "Google Chrome");
+        assert!(added.contains("Identifier=\"https\" ProgId=\"ChromeHTML\""));
     }
 }

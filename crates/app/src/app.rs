@@ -3,7 +3,7 @@ use crate::datetime_picker::{
     ActiveDatePicker, ActiveTimePicker, render_date_picker_modal, render_time_picker_modal,
 };
 use crate::extra_modals::{
-    render_change_pwd_modal, render_env_vars_modal, render_rename_pc_modal,
+    render_change_pwd_modal, render_env_vars_modal, render_fp_enroll_modal, render_rename_pc_modal,
 };
 use crate::modals::{render_confirm_modal, render_create_user_modal, render_picker_modal};
 use crate::net_app_modals::{
@@ -47,7 +47,8 @@ use rws_win_api::{
     SystemExtrasState,
     SystemInfo, TimeLangExtrasState, TimeLanguageState, TimezoneOption, TouchpadSettings,
     UpdateExtrasState, UpdateHistoryItem, VpnEntry, WifiNetworkInfo, WindowsCapabilities,
-    WindowsThemeItem, WindowsUpdateState, WuScanResult, accessibility, accounts_time, advanced,
+    WindowsHelloDetailState, WindowsThemeItem, WindowsUpdateState, WuScanResult, accessibility,
+    accounts_time, advanced,
     apps, audio_ext, devices, devices_ext, display_ext, integration, native_pages, net_dev_full,
     network, network_ext, pers_apps_full, personalization, power_ext, privacy_update,
     security_update_full, system, system_full, user_media_full, wifi,
@@ -187,6 +188,24 @@ pub struct DefaultAppModalState {
     pub target: String,
     pub current_friendly: String,
     pub candidates: Vec<DefaultAppCandidate>,
+    pub has_user_choice_lock: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelloMethod {
+    Face,
+    Fingerprint,
+    Pin,
+    SecurityKey,
+}
+
+#[derive(Debug, Clone)]
+pub struct FingerprintEnrollModalState {
+    pub sensor_name: String,
+    pub samples: u32,
+    pub status_text: String,
+    pub done: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -366,6 +385,7 @@ pub struct SettingsApp {
     pub ntp_server_input: Entity<InputState>,
     pub capture_folder_input: Entity<InputState>,
     pub defender_excl_input: Entity<InputState>,
+    pub custom_ext_input: Entity<InputState>,
     pub volume_slider: Entity<SliderState>,
     pub mic_volume_slider: Entity<SliderState>,
     pub mouse_speed_slider: Entity<SliderState>,
@@ -445,6 +465,10 @@ pub struct SettingsApp {
     pub local_users: Vec<LocalUserInfo>,
     pub microsoft_account: MicrosoftAccountInfo,
     pub signin_options: SignInOptionsState,
+    pub hello_detail: WindowsHelloDetailState,
+    pub hello_detail_loaded: bool,
+    pub hello_expanded: Option<HelloMethod>,
+    pub fp_enroll_modal: Option<FingerprintEnrollModalState>,
     pub dynamic_lock: bool,
     pub time_lang: TimeLanguageState,
     pub time_lang_extras: TimeLangExtrasState,
@@ -466,6 +490,7 @@ pub struct SettingsApp {
     pub apps_sort_mode: AppsSortMode,
     pub msix_apps: Vec<MsixAppInfo>,
     pub default_assocs: Vec<(&'static str, String)>,
+    pub managed_default_assocs: Vec<(String, String)>,
     pub services: Vec<ServiceInfo>,
     pub optional_features: Vec<OptionalFeatureItem>,
     pub optional_features_loaded: bool,
@@ -549,6 +574,7 @@ impl SettingsApp {
         let integration_st = integration::query_integration_state();
         let mouse = devices::query_mouse_settings();
         let default_assocs = native_pages::query_default_associations();
+        let managed_default_assocs = pers_apps_full::query_managed_default_assocs();
         let smooth_st = smooth::inspect_smooth();
         let sound_extras = SoundExtrasState {
             input_volume_percent: 80,
@@ -753,6 +779,9 @@ impl SettingsApp {
         });
         let defender_excl_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr(init_lang, "输入要排除的目录、文件或进程名（如 C:\\Dev）", "輸入要排除的目錄、檔案或處理程序名", "Folder, file, or process name (e.g. C:\\Dev)"))
+        });
+        let custom_ext_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(init_lang, "例如 .md / .json / .mkv", "例如 .md / .json / .mkv", "e.g. .md, .json, .mkv"))
         });
 
         let volume_slider = cx.new(|_| SliderState::new().min(0.0).max(100.0).step(1.0).default_value(50.0));
@@ -989,6 +1018,21 @@ impl SettingsApp {
                 cx.notify();
             }
         }));
+
+        // Fast independent task for Windows Hello hardware & security detection
+        cx.spawn(async move |this, cx| {
+            let hello_det = cx
+                .background_executor()
+                .spawn(async { user_media_full::query_windows_hello_detail() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.signin_options.hello_pin_configured = hello_det.pin_configured;
+                this.hello_detail = hello_det;
+                this.hello_detail_loaded = true;
+                cx.notify();
+            });
+        })
+        .detach();
 
         // Background async hydration immediately after first paint
         cx.spawn_in(window, async move |this, cx| {
@@ -1262,6 +1306,7 @@ impl SettingsApp {
             ntp_server_input,
             capture_folder_input,
             defender_excl_input,
+            custom_ext_input,
             volume_slider,
             mic_volume_slider,
             mouse_speed_slider,
@@ -1395,6 +1440,10 @@ impl SettingsApp {
             local_users: Vec::new(),
             microsoft_account,
             signin_options,
+            hello_detail: WindowsHelloDetailState::default(),
+            hello_detail_loaded: false,
+            hello_expanded: None,
+            fp_enroll_modal: None,
             dynamic_lock,
             time_lang,
             time_lang_extras,
@@ -1415,6 +1464,7 @@ impl SettingsApp {
             apps_sort_mode: AppsSortMode::Name,
             msix_apps: Vec::new(),
             default_assocs,
+            managed_default_assocs,
             services: Vec::new(),
             optional_features: Vec::new(),
             optional_features_loaded: false,
@@ -1918,16 +1968,18 @@ impl SettingsApp {
     pub fn open_default_app_modal(
         &mut self,
         label: String,
-        target: &'static str,
+        target: impl Into<String>,
         current_friendly: String,
         cx: &mut Context<Self>,
     ) {
-        let t = target.to_string();
+        let t = target.into();
+        let locked = pers_apps_full::has_user_choice_lock(&t);
         self.default_app_modal = Some(DefaultAppModalState {
             label,
             target: t.clone(),
             current_friendly,
             candidates: Vec::new(),
+            has_user_choice_lock: locked,
         });
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1941,6 +1993,102 @@ impl SettingsApp {
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    pub fn refresh_hello_detail(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let detail = cx
+                .background_executor()
+                .spawn(async { user_media_full::query_windows_hello_detail() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.signin_options.hello_pin_configured = detail.pin_configured;
+                this.hello_detail = detail;
+                this.hello_detail_loaded = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn start_fingerprint_enrollment(
+        &mut self,
+        unit_id: u32,
+        sensor_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let l = self.lang();
+        self.fp_enroll_modal = Some(FingerprintEnrollModalState {
+            sensor_name,
+            samples: 0,
+            status_text: tr(
+                l,
+                "正在初始化指纹识别器，请准备将手指轻触传感器...",
+                "正在初始化指紋辨識器，請準備將手指輕觸感應器...",
+                "Initializing fingerprint sensor; get ready to touch it...",
+            )
+            .to_string(),
+            done: false,
+            error: None,
+        });
+        cx.notify();
+
+        let (tx, rx) = mpsc::channel::<(Option<u32>, Option<String>, Option<Result<(), String>>)>();
+        std::thread::spawn(move || {
+            let tx_prog = tx.clone();
+            let res = user_media_full::enroll_winbio_fingerprint(unit_id, move |step, msg| {
+                let _ = tx_prog.send((Some(step), Some(msg), None));
+            });
+            let _ = tx.send((None, None, Some(res.map_err(|e| format!("{}", e)))));
+        });
+
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(120)).await;
+            let mut finished = false;
+            while let Ok((step, msg, done_res)) = rx.try_recv() {
+                let _ = this.update(cx, |this, cx| {
+                    let l = this.lang();
+                    let mut should_refresh = false;
+                    if let Some(m) = this.fp_enroll_modal.as_mut() {
+                        if let Some(s) = step {
+                            m.samples = s;
+                        }
+                        if let Some(txt) = msg {
+                            m.status_text = txt;
+                        }
+                        if let Some(r) = done_res {
+                            finished = true;
+                            m.done = true;
+                            match r {
+                                Ok(()) => {
+                                    m.status_text = tr(
+                                        l,
+                                        "指纹录入成功！已安全保存到 Windows 生物识别数据库。",
+                                        "指紋登錄成功！已安全儲存至 Windows 生物辨識資料庫。",
+                                        "Fingerprint enrolled and saved to Windows Biometric database!",
+                                    )
+                                    .to_string();
+                                    should_refresh = true;
+                                }
+                                Err(err) => {
+                                    m.error = Some(err);
+                                }
+                            }
+                        }
+                        if should_refresh {
+                            this.refresh_hello_detail(cx);
+                        }
+                        cx.notify();
+                    } else {
+                        finished = true;
+                    }
+                });
+            }
+            if finished {
+                break;
+            }
         })
         .detach();
     }
@@ -4210,18 +4358,29 @@ impl SettingsApp {
             NavPage::Accounts if !self.users_loaded && !self.users_loading => {
                 self.users_loading = true;
                 cx.spawn(async move |this, cx| {
-                    let users = cx
+                    let (users, hello) = cx
                         .background_executor()
-                        .spawn(async { accounts_time::query_local_users() })
+                        .spawn(async {
+                            (
+                                accounts_time::query_local_users(),
+                                user_media_full::query_windows_hello_detail(),
+                            )
+                        })
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         this.local_users = users;
+                        this.signin_options.hello_pin_configured = hello.pin_configured;
+                        this.hello_detail = hello;
+                        this.hello_detail_loaded = true;
                         this.users_loaded = true;
                         this.users_loading = false;
                         cx.notify();
                     });
                 })
                 .detach();
+            }
+            NavPage::Accounts if !self.hello_detail_loaded => {
+                self.refresh_hello_detail(cx);
             }
             NavPage::Personalization if !self.fonts_loaded && !self.fonts_loading => {
                 self.fonts_loading = true;
@@ -5266,6 +5425,9 @@ impl Render for SettingsApp {
         }
         if let Some(uname) = self.change_pwd_user.clone() {
             root = root.child(render_change_pwd_modal(self, &uname, window, cx));
+        }
+        if self.fp_enroll_modal.is_some() {
+            root = root.child(render_fp_enroll_modal(self, window, cx));
         }
         if let Some(act) = self.confirm_action.clone() {
             root = root.child(render_confirm_modal(self, &act, window, cx));

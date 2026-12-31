@@ -16,73 +16,61 @@ pub struct ChangelogEntry {
 
 pub const CURRENT_CHANGELOG: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
-    date: "2026-12-31",
-    title: "v0.1.3 多屏控制与缩放完善、主题四项补全及 11 项体验修复",
+    date: "2027-01-01",
+    title: "v0.1.4 应用内默认应用管理与 Windows Hello「登录方式」原生重构",
     features: &[
-        "显示缩放比例同时支持「默认预设 (100%–250%)」与「自定义缩放比例 (100%–500%)」：支持自由输入如 115%、135% 等任意百分比并一键启用或清除自定义缩放",
-        "个性化 → 主题完整补齐 Windows 原生四大核心项（背景 / 颜色 / 声音 / 鼠标光标）：新增系统声音方案切换与声音事件自定义入口，新增本地 .cur / .ani 自定义鼠标光标一键上传安装与实时应用",
-        "隐私和安全性 → BitLocker 驱动器加密拆分为独立分组，支持按磁盘分区直接开启或关闭 BitLocker 加密（附执行进度提示）及查看恢复密钥",
-        "账户页拆分为独立的「Windows Hello (PIN / 人脸 / 指纹)」与「高级用户账户与自动登录 (netplwiz)」入口，点击管理 PIN / Hello 通过官方 COM 接口直达系统原生登录选项页",
+        "应用 → 默认应用升级为三层合规应用内管理引擎：未锁定扩展名直接写入 HKCU\\Software\\Classes 即时生效；受保护扩展名与浏览器协议在 Win 10/11 Pro/Enterprise 上直接写入微软官方 DISM + DefaultAssociationsConfiguration 策略 XML（支持随时一键清除策略托管），全程不自动跳转 Windows 默认设置",
+        "应用 → 默认应用顶部新增「管理任意自定义扩展名（如 .md / .json / .mkv）」查找入口，并在默认应用选择弹窗底部新增「立即生效（文件属性）」按钮，通过官方 SHObjectProperties 直接弹出轻量级文件属性页完成当场持久化",
+        "账户页 1:1 复刻 Windows 11 原生「登录方式」四项可折叠手风琴卡片（面部识别 / 指纹识别 / PIN / 安全密钥），彻底移除此前跳转至 Windows 默认设置的单一按钮",
+        "集成官方 WinBio (winbio.dll) 与 WebAuthn/FIDO2 (webauthn.dll) 硬件能力：支持枚举面部与指纹识别器、应用内原生交互式指纹录入向导与模板删除、实时扫描 USB FIDO2 安全密钥并直接唤起 Windows 安全中心独立 FIDO2 验证弹窗",
     ],
     optimizations: &[
-        "多显示器模式自动识别并记忆当前活动投影布局（扩展 / 复制 / 仅屏幕 1 / 仅屏幕 2），打开页面即准确回显当前模式，三屏外接组合亦不再误判",
-        "应用 → 默认应用通过官方 COM 接口 IApplicationActivationManager 直达系统原生默认应用页（即使已接管 ms-settings: 协议也不会循环跳回），彻底告别只能“仅一次”的 .html 弹窗",
-        "优化从自定义 DPI 缩放切回预设档位时的状态同步，选择预设比例时自动清除 Win8DpiScaling 全局覆盖标记",
+        "Windows Hello 硬件、TPM 2.0、账户类型与生物识别探测拆分为启动阶段独立并行任务，进入账户页即可即时展示完整状态，不阻塞界面渲染",
+        "账户 → 登录方式中每一项手风琴展开后均展示真实前置检查徽章（TPM 2.0、常规/内置管理员账户、密码状态、WebAuthn 版本）并提供对应的应用内一键修复按钮（创建常规本地账户、添加密码、启用生物识别服务/便捷 PIN 策略）",
     ],
     fixes: &[
-        "修复安装包完成安装并勾选立即启动时报「权限提升失败 (code 740)」的问题（为安装后启动项添加 runascurrentuser 标志）",
-        "修复多显示器场景下点击「断开此显示器」误报「无法断开唯一的主显示器」的问题，改用 Windows CCD SetDisplayConfig 精准断开任意副屏",
-        "修复在多显示器/竖屏环境下切换分辨率、刷新率与屏幕方向时频繁报 DISP_CHANGE(-1) 的问题（改为基于 ENUM_CURRENT_SETTINGS 匹配驱动模式并以 CDS_NORESET 原子生效）",
-        "修复网络配置、下拉选择器、默认应用、更新日志与引导页等所有弹窗内容溢出时无法滚轮滚动的问题",
-        "修复左侧侧边栏在 115% 等非整数自定义 DPI 下选中高亮胶囊与左侧蓝条垂直偏移的问题（动画结束后直接在选中项内部渲染，任何 DPI 下 100% 居中）",
+        "修复「应用 → 默认应用」点击候选应用后被动跳转到 Windows 默认设置的问题",
+        "修复「账户 → 管理 PIN / Hello」点击后错误跳转到 Windows 默认设置，以及此前仅检查 Ngc 目录导致内置 Administrator 账户误报“已配置 PIN”的检测缺陷（改为真实校验进程令牌 SID RID-500 与 WinRT KeyCredentialManager 状态）",
     ],
 };
 
 pub const CURRENT_CHANGELOG_TW: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
-    date: "2026-12-31",
-    title: "v0.1.3 多螢幕與縮放完善、佈景主題四項補齊及 11 項修復",
+    date: "2027-01-01",
+    title: "v0.1.4 應用內預設應用程式管理與 Windows Hello「登入方式」原生重構",
     features: &[
-        "顯示縮放比例同時支援「預設檔位 (100%–250%)」與「自訂縮放比例 (100%–500%)」，可自由輸入如 115%、135% 並一鍵套用或關閉自訂縮放",
-        "個人化 → 佈景主題完整補齊 Windows 原生四大核心項（背景 / 色彩 / 音效 / 滑鼠游標）：新增音效配置切換與自訂提示音入口，並支援上傳本地 .cur / .ani 游標檔即時套用",
-        "隱私權與安全性 → BitLocker 磁碟機加密拆分為獨立分組，支援依磁碟機直接開啟或關閉 BitLocker 加密（附進度提示）及檢視復原金鑰",
-        "帳戶頁拆分為獨立的「Windows Hello (PIN / 臉部 / 指紋)」與「進階使用者帳戶與自動登入 (netplwiz)」，點擊管理 PIN / Hello 透過官方 COM 介面直達系統原生登入選項",
+        "應用程式 → 預設應用程式升級為三層合規應用內管理引擎：未鎖定副檔名直接寫入 HKCU\\Software\\Classes 即時生效；受保護關聯於 Win 10/11 Pro/Enterprise 直接寫入官方 DISM + DefaultAssociationsConfiguration 原則 XML（支援一鍵清除託管），全程不自動跳轉 Windows 預設設定",
+        "應用程式 → 預設應用程式頂部新增「管理任意自訂副檔名（如 .md / .json / .mkv）」入口，彈窗底部新增「立即生效（檔案屬性）」按鈕，透過官方 SHObjectProperties 開啟輕量級檔案屬性頁當場持久化",
+        "帳戶頁 1:1 復刻 Windows 11 原生「登入方式」四項可展開手風琴卡片（臉部辨識 / 指紋辨識 / PIN / 安全性金鑰），移除原本跳轉至 Windows 預設設定的單一按鈕",
+        "整合官方 WinBio (winbio.dll) 與 WebAuthn/FIDO2 (webauthn.dll) 硬體介面：支援列舉臉部與指紋辨識器、應用內互動式指紋登錄精靈與範本刪除、掃描 USB FIDO2 金鑰並直接喚起 Windows 安全性獨立 FIDO2 驗證視窗",
     ],
     optimizations: &[
-        "多顯示器模式自動識別並記憶目前作用中投影版面（延伸 / 同步顯示 / 僅螢幕 1 / 僅螢幕 2），開啟頁面即正確回顯目前模式",
-        "應用程式 → 預設應用程式透過官方 COM 介面 IApplicationActivationManager 直達原生預設應用程式頁（已接管 ms-settings: 時亦不循環跳回），告別僅能「僅一次」的 .html 視窗",
-        "最佳化由自訂 DPI 縮放切換回預設比例時的狀態同步，選取預設比例時自動清除 Win8DpiScaling 全域覆寫",
+        "Windows Hello 硬體、TPM 2.0、帳戶類型與生物辨識偵測改為啟動階段獨立平行預熱，開啟帳戶頁即刻顯示狀態",
+        "展開各項登入方式卡片後即時顯示真實前置檢核徽章，並提供應用內一鍵修復按鈕（建立一般本機帳戶、新增密碼、啟用生物辨識服務或便捷 PIN 原則）",
     ],
     fixes: &[
-        "修復安裝程式完成後勾選立即啟動時報「權限提升失敗 (code 740)」的問題",
-        "修復多顯示器環境下點擊「中斷此顯示器」誤報「無法中斷唯一的主顯示器」的問題，改用 Windows CCD SetDisplayConfig 精準中斷副螢幕",
-        "修復多顯示器與直向螢幕切換解析度、更新率及螢幕方向時報 DISP_CHANGE(-1) 的問題",
-        "修復網路設定、下拉選單、預設應用程式、更新日誌與引導視窗等彈窗內容過長時無法滾動的問題",
-        "修復左側側邊欄在 115% 等非整數 DPI 下選取高亮膠囊與藍色指示條垂直偏移的問題，任意 DPI 下皆完全置中",
+        "修復「應用程式 → 預設應用程式」點擊候選程式後自動跳轉至 Windows 預設設定的問題",
+        "修復「帳戶 → 管理 PIN / Hello」點擊後跳轉至 Windows 預設設定，以及內建 Administrator 帳戶誤報「已設定 PIN」的偵測缺陷",
     ],
 };
 
 pub const CURRENT_CHANGELOG_EN: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
-    date: "2026-12-31",
-    title: "v0.1.3 Multi-Display & Scaling Overhaul, Full Themes & 11 Fixes",
+    date: "2027-01-01",
+    title: "v0.1.4 In-App Default Apps Manager & Native Windows Hello Sign-in Options",
     features: &[
-        "Added Custom DPI Scaling (100%–500%, e.g., 115%, 135%) alongside Preset DPI Scaling (100%–250%) with one-click Apply and Turn Off Custom controls",
-        "Completed all 4 native Windows Theme components under Personalization → Themes (Background, Colors, Sounds, Mouse Cursor): added Windows Sound Scheme switcher, Sound Events launcher, and local .cur / .ani custom cursor uploader",
-        "Promoted BitLocker Drive Encryption to its own dedicated section under Privacy & Security with per-volume Enable / Disable BitLocker controls, live progress indicator, and Recovery Key viewer",
-        "Split Accounts sign-in controls into dedicated Windows Hello (PIN / Face / Fingerprint) and Advanced User Accounts (netplwiz) rows, opening native Sign-in Options directly via official COM IApplicationActivationManager",
+        "Upgraded Apps → Default Apps to a 3-layer compliant in-app engine: unlocked extensions bind immediately via HKCU\\Software\\Classes; protected extensions & browser protocols save via official DISM + DefaultAssociationsConfiguration XML policy on Win 10/11 Pro/Enterprise (with one-click Clear Policy) without automatically redirecting to Windows Settings",
+        "Added a 'Manage Any Custom Extension' bar (.md, .json, .mkv, etc.) to Default Apps and an 'Apply Now (Properties)' button in the picker modal using official SHObjectProperties for immediate file-extension persistence without opening Windows Settings",
+        "Rebuilt Accounts → Ways to sign in as a 1:1 Windows 11-style 4-card expandable accordion (Facial recognition / Fingerprint recognition / PIN / Security key), replacing the single redirect button",
+        "Integrated documented WinBio (winbio.dll) and WebAuthn/FIDO2 (webauthn.dll) APIs: real biometric sensor enumeration, in-app interactive fingerprint enrollment wizard & template removal, USB FIDO2 device detection, and standalone Windows Security FIDO2 prompt",
     ],
     optimizations: &[
-        "Multi-display topology dropdown now detects and remembers the real active projection mode (Extend / Duplicate / PC screen only / Second screen only) across multi-monitor setups",
-        "Default Apps now opens native Windows SettingsPageAppsDefaults directly via COM IApplicationActivationManager (bypassing ms-settings: interception without looping) so default app changes persist permanently instead of showing a 'Just once' .html dialog",
-        "Selecting a preset DPI scale automatically clears any active Win8DpiScaling custom override cleanly",
+        "Moved Windows Hello hardware, TPM 2.0, SID, and biometric probing into an independent parallel startup task for fast Accounts page load",
+        "Each expanded sign-in accordion displays live prerequisite badges (TPM 2.0, Built-in vs Regular Account, Password status, WebAuthn version) alongside one-click in-app remediation actions",
     ],
     fixes: &[
-        "Fixed installer post-install launch failing with elevation error (ShellExecuteEx code 740) by adding runascurrentuser to the Inno Setup [Run] entry",
-        "Fixed Disconnect Display erroneously reporting 'Cannot disconnect the only primary display' on secondary monitors by rewriting detachment with Windows CCD SetDisplayConfig",
-        "Fixed DISP_CHANGE(-1) failures when changing resolution, refresh rate, or screen orientation on multi-monitor and portrait displays",
-        "Fixed vertical mouse-wheel scrolling failing inside overflowing modals (Network Adapter Config, Pickers, Default Apps, What's New, Onboarding)",
-        "Fixed left sidebar active highlight pill and accent indicator drifting vertically off-center at fractional DPI scales (such as 115% DPI)",
+        "Fixed Apps → Default Apps automatically redirecting to stock Windows Settings when selecting a candidate handler",
+        "Fixed Accounts → Manage PIN / Hello redirecting to stock Windows Settings and fixed false-positive 'PIN configured' detection on the built-in Administrator (RID-500) account",
     ],
 };
 
@@ -94,7 +82,7 @@ pub fn changelog_for(lang: ResolvedLang) -> &'static ChangelogEntry {
     }
 }
 
-/// Parse `v0.1.3` or `0.1.3` into `(major, minor, patch)`.
+/// Parse `v0.1.4` or `0.1.4` into `(major, minor, patch)`.
 pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
     let clean = v.trim().trim_start_matches(['v', 'V']);
     let core = clean.split('-').next()?;

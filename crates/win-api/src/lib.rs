@@ -65,5 +65,6 @@ pub use system_full::{
 };
 pub use user_media_full::{
     A11yExtrasState, GamingExtrasState, SignInOptionsState, TimeLangExtrasState,
+    WindowsHelloDetailState,
 };
 pub use wifi::WifiNetworkInfo;

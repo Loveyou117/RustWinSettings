@@ -760,7 +760,7 @@ pub fn render_net_config_modal(
         .into_any_element()
 }
 
-/// Modal: Native in-app Default App Picker (Item 8, replaces legacy blue Windows popup!)
+/// Modal: Native In-App Default App Picker (Zero automatic Windows Settings redirect!)
 pub fn render_default_app_modal(
     app: &mut SettingsApp,
     _window: &mut Window,
@@ -772,7 +772,9 @@ pub fn render_default_app_modal(
     let lang = app.lang();
     let modal_r = px(app.config.modal_radius_px());
     let target_open = st.target.clone();
-    let is_ucpd = matches!(st.target.as_str(), "http" | "https" | ".pdf");
+    let target_props = st.target.clone();
+    let is_file_ext = st.target.starts_with('.');
+    let is_locked = st.has_user_choice_lock;
 
     div()
         .id("defapp-backdrop")
@@ -795,8 +797,8 @@ pub fn render_default_app_modal(
         .child(
             v_flex()
                 .id("defapp-modal")
-                .w(px(520.0))
-                .max_h(px(580.0))
+                .w(px(540.0))
+                .max_h(px(600.0))
                 .rounded(modal_r)
                 .border_1()
                 .border_color(cx.theme().border)
@@ -847,19 +849,26 @@ pub fn render_default_app_modal(
                         .border_color(cx.theme().primary.opacity(0.28))
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(if is_ucpd {
+                        .child(if !is_locked && is_file_ext {
                             tr(
                                 lang,
-                                "提示：Windows 11 内核对浏览器与 PDF 默认关联启用了保护；点击下方候选应用后将直接打开系统原生「默认应用」页，点击「设为默认值」即可永久生效。",
-                                "提示：Windows 11 核心對瀏覽器與 PDF 預設關聯啟用了保護；點擊下方候選應用程式後將直接開啟系統原生「預設應用程式」頁，點擊「設為預設值」即可永久生效。",
-                                "Note: Windows 11 protects browser & PDF defaults at kernel level. Clicking an app opens native Default Apps directly — click Set default to persist.",
+                                "此扩展名未受系统 UserChoice 锁定，点击下方任意应用将直接在本软件内写入关联并立即生效。",
+                                "此副檔名未受系統 UserChoice 鎖定，點擊下方任意應用程式將直接在本軟體內寫入關聯並立即生效。",
+                                "This extension is unlocked — clicking any app below applies immediately inside RustWinSettings.",
+                            )
+                        } else if is_file_ext {
+                            tr(
+                                lang,
+                                "点击下方应用将在本软件内写入微软官方 DefaultAssociations 策略（下次登录生效，不跳转系统设置）；如需当场生效可点击左下角「立即生效（文件属性）」。",
+                                "點擊下方應用程式將在本軟體內寫入微軟官方 DefaultAssociations 原則（下次登入生效，不跳轉系統設定）；如需當場生效可點擊左下角「立即生效（檔案屬性）」。",
+                                "Clicking an app saves an official DefaultAssociations policy in-app (applies at next sign-in, no Settings redirect); or use File Properties below for instant effect.",
                             )
                         } else {
                             tr(
                                 lang,
-                                "提示：Windows 10/11 对文件默认关联启用了 UserChoice 签名保护；点击下方应用将直接跳转系统原生「默认应用」页完成永久更改。",
-                                "提示：Windows 10/11 對檔案預設關聯啟用了 UserChoice 簽章保護；點擊下方應用程式將直接跳轉系統原生「預設應用程式」頁完成永久變更。",
-                                "Note: Windows protects file associations with UserChoice hashes. Clicking opens native Default Apps to save your choice permanently.",
+                                "点击下方浏览器将在本软件内直接写入微软官方 DefaultAssociations 策略（下次登录生效，全程不跳转 Windows 默认设置）。",
+                                "點擊下方瀏覽器將在本軟體內直接寫入微軟官方 DefaultAssociations 原則（下次登入生效，全程不跳轉 Windows 預設設定）。",
+                                "Clicking a browser saves the official DefaultAssociations policy directly in-app (applies at next sign-in without opening Windows Settings).",
                             )
                         }),
                 )
@@ -915,15 +924,20 @@ pub fn render_default_app_modal(
                                                 this.default_app_modal = None;
                                                 cx.notify();
                                                 cx.spawn(async move |this, cx| {
-                                                    let (res, assocs) = cx
+                                                    let (res, assocs, managed) = cx
                                                         .background_executor()
                                                         .spawn(async move {
                                                             let r = pers_apps_full::apply_default_app_choice(&t, &p);
-                                                            (r, native_pages::query_default_associations())
+                                                            (
+                                                                r,
+                                                                native_pages::query_default_associations(),
+                                                                pers_apps_full::query_managed_default_assocs(),
+                                                            )
                                                         })
                                                         .await;
                                                     let _ = this.update(cx, |this, cx| {
                                                         this.default_assocs = assocs;
+                                                        this.managed_default_assocs = managed;
                                                         match res {
                                                             Ok(m) => this.toast_ok(m, cx),
                                                             Err(e) => this.toast_err(format!("{}", e), cx),
@@ -970,9 +984,9 @@ pub fn render_default_app_modal(
                                             .text_color(cx.theme().muted_foreground)
                                             .child(tr(
                                                 lang,
-                                                "未枚举到已注册候选程序，可点击下方按钮打开系统现代选择面板。",
-                                                "未列舉到已註冊候選程式，可點擊下方按鈕開啟系統現代選擇面板。",
-                                                "No registered handlers found; click below to open the Windows app chooser.",
+                                                "未枚举到已注册候选程序，可点击下方按钮通过文件属性设置关联。",
+                                                "未列舉到已註冊候選程式，可點擊下方按鈕透過檔案屬性設定關聯。",
+                                                "No registered handlers found; use File Properties below to set an association.",
                                             )),
                                     )
                                 }),
@@ -986,35 +1000,57 @@ pub fn render_default_app_modal(
                         .border_t_1()
                         .border_color(cx.theme().border)
                         .justify_between()
-                        .child(subtle_action_button(
-                            "defapp-sys-openwith",
-                            tr(lang, "打开系统选择面板", "開啟系統選擇面板", "System App Chooser"),
-                            Some(IconName::ExternalLink),
-                            cx,
-                            cx.listener(move |this, _, _, cx| {
-                                let t = target_open.clone();
-                                this.default_app_modal = None;
-                                cx.notify();
-                                cx.spawn(async move |this, cx| {
-                                    let (res, assocs) = cx
-                                        .background_executor()
-                                        .spawn(async move {
-                                            let r = pers_apps_full::open_default_app_chooser(&t);
-                                            (r, native_pages::query_default_associations())
-                                        })
-                                        .await;
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.default_assocs = assocs;
-                                        if let Err(e) = res {
-                                            this.toast_err(format!("{}", e), cx);
-                                        } else {
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .when(is_file_ext, |row| {
+                                    let tp = target_props.clone();
+                                    row.child(subtle_action_button(
+                                        "defapp-file-props",
+                                        tr(lang, "立即生效（文件属性）", "立即生效（檔案屬性）", "Apply Now (Properties)"),
+                                        Some(IconName::Settings),
+                                        cx,
+                                        cx.listener(move |this, _, _, cx| {
+                                            let ext = tp.clone();
+                                            this.default_app_modal = None;
                                             cx.notify();
-                                        }
-                                    });
+                                            if let Err(e) = pers_apps_full::open_file_properties_for_ext(&ext) {
+                                                this.toast_err(format!("{}", e), cx);
+                                            }
+                                        }),
+                                    ))
                                 })
-                                .detach();
-                            }),
-                        ))
+                                .child(subtle_action_button(
+                                    "defapp-sys-openwith",
+                                    tr(lang, "系统默认应用（可选）", "系統預設應用程式（選用）", "System Defaults (Optional)"),
+                                    Some(IconName::ExternalLink),
+                                    cx,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let t = target_open.clone();
+                                        this.default_app_modal = None;
+                                        cx.notify();
+                                        cx.spawn(async move |this, cx| {
+                                            let (res, assocs) = cx
+                                                .background_executor()
+                                                .spawn(async move {
+                                                    let r = pers_apps_full::open_default_app_chooser(&t);
+                                                    (r, native_pages::query_default_associations())
+                                                })
+                                                .await;
+                                            let _ = this.update(cx, |this, cx| {
+                                                this.default_assocs = assocs;
+                                                if let Err(e) = res {
+                                                    this.toast_err(format!("{}", e), cx);
+                                                } else {
+                                                    cx.notify();
+                                                }
+                                            });
+                                        })
+                                        .detach();
+                                    }),
+                                )),
+                        )
                         .child(subtle_action_button(
                             "defapp-close",
                             tr(lang, "关闭", "關閉", "Close"),

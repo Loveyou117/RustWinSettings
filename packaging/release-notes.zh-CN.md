@@ -1,43 +1,37 @@
-# RustWinSettings v0.1.3 更新日志
+# RustWinSettings v0.1.4 更新日志
 
-> 相比 `v0.1.2` 的完整更新说明（新增功能 · 优化改进 · 修复的 Bug）
+> 相比 `v0.1.3` 的完整更新说明（新增功能 · 优化改进 · 修复的 Bug）
 
 ## ✨ 新增功能
 
-- **显示缩放比例支持“默认预设 + 自定义缩放”双模式**：
-  - 在「系统 → 显示」保留 `100%–250%` 预设下拉档位的同时，新增 **自定义缩放比例 (100%–500%)** 输入与一键「应用自定义 / 关闭自定义」功能（支持 115%、135% 等任意百分比）。
-- **个性化 → 主题补齐 Windows 原生四大核心设置**：
-  - 完整对齐 Windows 原生主题的 **背景 / 颜色 / 声音 / 鼠标光标** 四项功能：新增系统声音方案下拉切换与「自定义提示音」入口（`mmsys.cpl,,2`）。
-  - 新增 **上传自定义光标** 功能，支持直接选择本地 `.cur` / `.ani` 光标文件一键安装注册并实时生效，以及快速打开「详细指针」属性（`main.cpl,,1`）。
-- **隐私和安全性 → BitLocker 驱动器加密独立分组与直接开关**：
-  - 将 BitLocker 从设备安全中拆分为独立分组，支持按磁盘分区直接点击「开启 BitLocker」或「关闭 BitLocker」（含进度横幅提示）及查看恢复密钥。
-- **账户页拆分 Windows Hello PIN 与高级账户控制台**：
-  - 将原合并项拆分为 **Windows Hello (PIN / 人脸 / 指纹)** 与 **高级用户账户与自动登录 (`netplwiz`)** 两个独立条目；点击「管理 PIN / Hello」通过官方 COM 接口直达系统原生登录选项设置 PIN、指纹与面部识别。
+- **应用 → 默认应用升级为三层合规应用内管理引擎（不再自动跳转 Windows 设置）**：
+  - **未锁定 / 自定义扩展名**：直接写入 `HKCU\Software\Classes` 并调用 `SHChangeNotify`，应用内立即生效。
+  - **受保护扩展名与浏览器协议（`http` / `https` / `.pdf` 等）**：在 Windows 10/11 Pro/Enterprise/Education 下，通过微软官方 `DISM` + `DefaultAssociationsConfiguration` 策略 XML 在应用内直接保存关联（支持随时一键「清除策略托管」），全程不跳转 Windows 默认设置。
+  - **自定义扩展名入口与文件属性即时生效**：顶部新增任意扩展名（如 `.md` / `.json` / `.mkv`）查找与管理栏；文件扩展名选择弹窗底部新增「立即生效（文件属性）」按钮，调用官方 `SHObjectProperties` 轻量弹窗当场完成持久化。
+- **账户 → 「登录方式」1:1 复刻 Windows 11 原生四项手风琴卡片**：
+  - 完整呈现 **面部识别 (Windows Hello)**、**指纹识别 (Windows Hello)**、**PIN (Windows Hello)**、**安全密钥** 四张可点击展开/收起卡片，不再跳往 Windows 默认设置。
+- **原生 WinBio 生物识别与 WebAuthn (FIDO2) 硬件能力集成**：
+  - 动态接入官方文档化 `winbio.dll`，支持真实枚举红外摄像头与指纹识别器、提供**应用内交互式指纹录入向导**（`WinBioEnrollBegin/Capture/Commit`）与模板删除（`WinBioDeleteTemplate`）。
+  - 动态接入官方文档化 `webauthn.dll`，实时展示 WebAuthn API 版本与 USB FIDO2 安全密钥，点击「管理 / 验证物理安全密钥」直接唤起 Windows 安全中心独立的 FIDO2 验证弹窗。
 
 ## ⚡ 优化改进
 
-- **多显示器模式自动识别与状态记忆**：
-  - 自动查询当前活动显示路径，准确识别并回显「扩展这些显示器 / 复制这些显示器 / 仅在屏幕 1 上显示 / 仅在屏幕 2 上显示」，避免多外接屏组合误判，并在切换后自动记忆。
-- **默认应用永久持久化（告别“仅一次” `.html` 弹窗）**：
-  - 针对 Windows 11 `UCPD.sys` 保护机制，改用官方 COM 接口 `IApplicationActivationManager` 直接拉起系统原生 `SettingsPageAppsDefaults`（即使本软件已接管 `ms-settings:` 协议也不会循环跳回），点击一次即可永久生效。
-- **预设缩放与自定义缩放平滑衔接**：
-  - 从自定义全局 DPI 切回预设缩放比例时自动清除 `Win8DpiScaling` 覆盖标记，确保分屏预设缩放正常生效。
+- **Windows Hello 硬件与安全模块探测独立并行化**：在软件启动时独立后台预热，进入账户页即可直观展示每项可用性、真实不可用原因及前置状态徽章（TPM 2.0、账户类型、登录密码、WebAuthn 版本）。
+- **应用内一键前提修复**：针对不同缺失前提提供就地操作——内置 `Administrator` 一键打开「创建常规本地账户」弹窗、未设密码一键打开「添加账户密码」弹窗、策略/服务关闭一键启用 `WbioSrvc` 与便捷 PIN 策略。
 
 ## 🐛 修复的 Bug
 
-- **修复安装程序完成界面勾选立即启动时报“权限提升失败 (code 740)”的问题**：为 Inno Setup `[Run]` 启动项补全 `runascurrentuser` 标志。
-- **修复多屏下点击「断开此显示器」误报“无法断开唯一的主显示器”的问题**：改用 Windows CCD API（`QueryDisplayConfig` + `SetDisplayConfig`）精准断开任意副显示器。
-- **修复切换分辨率、刷新率与屏幕方向报 `DISP_CHANGE(-1)` 的问题**：移除显示模式 16 条截断，基于 `ENUM_CURRENT_SETTINGS` 精确匹配驱动 `DEVMODEW` 并通过 `CDS_UPDATEREGISTRY | CDS_NORESET` 原子生效（全面兼容多显示器与竖屏 90°/270°）。
-- **修复所有弹窗内容溢出时无法滚轮滚动的问题**：修复 GPUI/Taffy 在弹窗内 `max_h + flex_1` 导致的滚动区高度塌陷，覆盖网络适配器配置弹窗、下拉选择器弹窗、默认应用弹窗、更新内容弹窗与首次引导页。
-- **修复左侧侧边栏在 115% 等非整数 DPI 下选中高亮垂直偏移的问题**：切换动画结束后直接在当前选中项内部渲染高亮胶囊与左侧蓝色指示条，任何 DPI 下文字与图标均 100% 垂直居中。
+- **修复「应用 → 默认应用」点击候选应用后自动跳转到 Windows 默认设置的问题**。
+- **修复「账户 → 管理 PIN / Hello」点击后错误跳转到 Windows 默认设置的问题**。
+- **修复内置 `Administrator`（RID-500）账户误报“已配置 PIN”的检测缺陷**：改为基于当前进程令牌 SID 与 WinRT `KeyCredentialManager::IsSupportedAsync()` 真实判定，与 Windows 原生状态完全一致。
 
 ## 📦 下载文件说明
 
 | 文件名 | 适用场景 |
 | :--- | :--- |
-| `RustWinSettings-0.1.3-x64-setup.exe` | **推荐** — 标准 Windows 10 / 11 安装包（安装时授予管理员权限、支持选语言与接管方式，卸载自动还原） |
-| `RustWinSettings-0.1.3-x64-portable.zip` | 绿色便携压缩包（解压即用，含热键守护程序与 MIT 协议文件，同时用于 v0.1.2 热更新） |
-| `RustWinSettings-0.1.3-x64.exe` | 单文件极速体验版（无需安装，直接运行） |
+| `RustWinSettings-0.1.4-x64-setup.exe` | **推荐** — 标准 Windows 10 / 11 安装包（安装时授予管理员权限、支持选语言与接管方式，卸载自动还原） |
+| `RustWinSettings-0.1.4-x64-portable.zip` | 绿色便携压缩包（解压即用，含热键守护程序与 MIT 协议文件，同时用于 v0.1.2 / v0.1.3 热更新） |
+| `RustWinSettings-0.1.4-x64.exe` | 单文件极速体验版（无需安装，直接运行） |
 | `SHA256SUMS.txt` | 全部发布产物的 SHA-256 校验值（UTF-8 无 BOM） |
 
 > 开源协议：**MIT License** · 项目主页：https://github.com/Loveyou117/RustWinSettings

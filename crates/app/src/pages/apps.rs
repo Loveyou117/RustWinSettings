@@ -599,7 +599,91 @@ pub fn render(
             }
         }
         AppsTab::Defaults => {
-            let mut c = card(cx);
+            let mut c = card(cx).child(setting_row(
+                tr(lang, "管理任意自定义扩展名", "管理任意自訂副檔名", "Manage Any Custom Extension"),
+                tr(
+                    lang,
+                    "输入如 .md、.json、.mkv 等扩展名直接在本软件内查看与修改默认打开程序",
+                    "輸入如 .md、.json、.mkv 等副檔名直接在本軟體內檢視與修改預設開啟程式",
+                    "Enter any file extension (e.g. .md, .json, .mkv) to view or change its default app in-app",
+                ),
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(styled_input(&app.custom_ext_input, Some(220.0), None, false, cx))
+                    .child(primary_action_button(
+                        "def-custom-open",
+                        tr(lang, "查找并更改", "尋找並變更", "Find & Change"),
+                        Some(IconName::Search),
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            let l = this.lang();
+                            let raw = this.custom_ext_input.read(cx).value().trim().to_string();
+                            if raw.is_empty() {
+                                this.toast_err(
+                                    tr(l, "请先输入文件扩展名（例如 .md）", "請先輸入副檔名（例如 .md）", "Please enter an extension (e.g. .md)"),
+                                    cx,
+                                );
+                                return;
+                            }
+                            let clean = if raw.starts_with('.') {
+                                raw.to_lowercase()
+                            } else {
+                                format!(".{}", raw.to_lowercase())
+                            };
+                            let cur = pers_apps_full::query_assoc_current_friendly(&clean);
+                            let lbl = tr_owned(
+                                l,
+                                format!("自定义扩展名 ({})", clean),
+                                format!("自訂副檔名 ({})", clean),
+                                format!("Custom Extension ({})", clean),
+                            );
+                            this.open_default_app_modal(lbl, clean, cur, cx);
+                        }),
+                    )),
+                false,
+                cx,
+            ));
+
+            if !app.managed_default_assocs.is_empty() {
+                let cnt = app.managed_default_assocs.len();
+                c = c.child(setting_row(
+                    tr_owned(
+                        lang,
+                        format!("已通过官方策略托管 {} 项默认应用", cnt),
+                        format!("已透過官方原則託管 {} 項預設應用程式", cnt),
+                        format!("{} Default App(s) Managed via Official Policy", cnt),
+                    ),
+                    tr(
+                        lang,
+                        "已写入 Windows DefaultAssociationsConfiguration 策略 XML，将在下次登录 Windows 时生效",
+                        "已寫入 Windows DefaultAssociationsConfiguration 原則 XML，將在下次登入 Windows 時生效",
+                        "Saved to Windows DefaultAssociationsConfiguration XML; takes effect at next Windows sign-in",
+                    ),
+                    danger_action_button(
+                        "def-clear-policy",
+                        tr(lang, "清除策略托管", "清除原則託管", "Clear Policy"),
+                        None,
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            let l = this.lang();
+                            match pers_apps_full::clear_default_assoc_policy() {
+                                Ok(()) => {
+                                    this.managed_default_assocs.clear();
+                                    this.toast_ok(
+                                        tr(l, "已清除官方默认应用策略托管", "已清除官方預設應用程式原則託管", "Cleared default associations policy"),
+                                        cx,
+                                    );
+                                }
+                                Err(e) => this.toast_err(format!("{}", e), cx),
+                            }
+                        }),
+                    ),
+                    false,
+                    cx,
+                ));
+            }
+
             let len = app.default_assocs.len();
             for (i, (label, prog_id)) in app.default_assocs.iter().enumerate() {
                 let (lbl_loc, target_ext): (&'static str, &'static str) = match *label {
@@ -632,11 +716,32 @@ pub fn render(
                 } else {
                     prog_id.clone()
                 };
+                let managed_target = app
+                    .managed_default_assocs
+                    .iter()
+                    .find(|(id, _)| id.eq_ignore_ascii_case(target_ext))
+                    .map(|(_, app_nm)| app_nm.clone());
                 let prog_for_modal = prog_loc.clone();
                 let lbl_for_modal = lbl_loc.to_string();
+                let desc = if let Some(ref m_app) = managed_target {
+                    tr_owned(
+                        lang,
+                        format!("已写入官方策略：{}（下次登录生效）· 点击「更改」在本软件内修改", m_app),
+                        format!("已寫入官方原則：{}（下次登入生效）· 點擊「變更」在本軟體內修改", m_app),
+                        format!("Policy staged: {} (applies on next sign-in) · Click Change to modify in-app", m_app),
+                    )
+                } else {
+                    tr(
+                        lang,
+                        "当前系统默认关联程序（点击「更改」直接在本软件内修改）",
+                        "目前系統預設關聯程式（點擊「變更」直接在本軟體內修改）",
+                        "Current default handler (click Change to modify inside RustWinSettings)",
+                    )
+                    .to_string()
+                };
                 c = c.child(setting_row(
                     lbl_loc,
-                    tr(lang, "当前系统默认关联程序（点击「更改」弹出应用选择器）", "目前系統預設關聯程式（點擊「變更」彈出應用選擇器）", "Current default handler (click Change to pick an app)"),
+                    desc,
                     h_flex()
                         .gap_2()
                         .items_center()
