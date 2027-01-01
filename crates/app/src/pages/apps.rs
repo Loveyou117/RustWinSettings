@@ -1,12 +1,11 @@
 use crate::app::{AppsSortMode, AppsTab, ConfirmAction, SettingsApp};
 use crate::ui::{
     INPUT_W, card, danger_action_button, loading_box, page_header, primary_action_button,
-    progress_banner, segmented_options, setting_row, status_pill, styled_input,
-    subtle_action_button, switch_row, tab_strip,
+    segmented_options, setting_row, status_pill, styled_input, subtle_action_button, switch_row,
+    tab_strip,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rws_core::{NavPage, tr, tr_owned};
 use rws_shell_suite::process::format_bytes;
@@ -1072,30 +1071,8 @@ pub fn render(
         }
     };
 
-    let opt_banner = app.optional_feature_busy.as_ref().map(|nm| {
-        progress_banner(
-            tr_owned(
-                lang,
-                format!("正在配置 Windows 可选功能「{}」", nm),
-                format!("正在設定 Windows 選用功能「{}」", nm),
-                format!("Configuring optional feature \"{}\"", nm),
-            ),
-            tr(
-                lang,
-                "DISM 正在后台静默下载或移除组件，请耐心等待...",
-                "DISM 正在背景靜默下載或移除元件，請耐心等候...",
-                "DISM is silently configuring the capability in background...",
-            ),
-            55.0,
-            cx,
-        )
-    });
-
-    let uninstall_banner = app
-        .uninstall_progress
-        .as_ref()
-        .map(|(title, desc, pct)| progress_banner(title.clone(), desc.clone(), *pct, cx));
-
+    // Uninstall & Optional Feature progress banners are rendered as floating overlays
+    // in `SettingsApp::render` (Option B / Issue #3) so the app list never shifts vertically.
     v_flex()
         .w_full()
         .child(page_header(
@@ -1113,8 +1090,6 @@ pub fn render(
             ),
             cx,
         ))
-        .when_some(uninstall_banner, |el, b| el.child(b))
-        .when_some(opt_banner, |el, b| el.child(b))
         .child(tabs)
         .child(list_card)
         .into_any_element()

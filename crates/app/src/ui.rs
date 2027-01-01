@@ -216,6 +216,73 @@ pub fn progress_banner(
         .child(progress_bar(pct, cx))
 }
 
+/// Floating overlay progress card (non-layout-shifting; opaque popover surface + shadow).
+pub fn floating_progress_card(
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    percent: f64,
+    cx: &App,
+) -> Div {
+    let pct = percent.clamp(0.0, 100.0);
+    v_flex()
+        .w_full()
+        .p_4()
+        .rounded(cx.theme().radius_lg)
+        .border_1()
+        .border_color(cx.theme().primary.opacity(0.45))
+        .bg(cx.theme().popover)
+        .shadow_xl()
+        .gap_2p5()
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2p5()
+                        .child(Spinner::new().small().color(cx.theme().primary))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(title.into()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(desc.into()),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .px_2p5()
+                        .py_0p5()
+                        .rounded_full()
+                        .bg(cx.theme().primary.opacity(0.16))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().primary)
+                        .flex_shrink_0()
+                        .child(format!("{:.0}%", pct)),
+                ),
+        )
+        .child(progress_bar(pct, cx))
+}
+
 pub fn setting_row_dense(
     density: Density,
     icon: Option<IconName>,

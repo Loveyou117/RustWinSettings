@@ -1,37 +1,38 @@
-# RustWinSettings v0.1.4 更新日志
+# RustWinSettings v0.1.5 更新日志
 
-> 相比 `v0.1.3` 的完整更新说明（新增功能 · 优化改进 · 修复的 Bug）
+> 相比 `v0.1.4` 的完整更新说明（新增功能 · 优化改进 · 修复的 Bug · 社区致谢）
+
+## 🙏 特别致谢
+
+非常感谢社区贡献者 **@kindragos** 在本版本中的连续高质量贡献（PR #4、PR #7、PR #9 以及 Issue #3 的精准根因排查与方案设计），让 RustWinSettings 在蓝牙外设体验、繁体中文检索与工程规范上迈出了重要一步！
 
 ## ✨ 新增功能
 
-- **应用 → 默认应用升级为三层合规应用内管理引擎（不再自动跳转 Windows 设置）**：
-  - **未锁定 / 自定义扩展名**：直接写入 `HKCU\Software\Classes` 并调用 `SHChangeNotify`，应用内立即生效。
-  - **受保护扩展名与浏览器协议（`http` / `https` / `.pdf` 等）**：在 Windows 10/11 Pro/Enterprise/Education 下，通过微软官方 `DISM` + `DefaultAssociationsConfiguration` 策略 XML 在应用内直接保存关联（支持随时一键「清除策略托管」），全程不跳转 Windows 默认设置。
-  - **自定义扩展名入口与文件属性即时生效**：顶部新增任意扩展名（如 `.md` / `.json` / `.mkv`）查找与管理栏；文件扩展名选择弹窗底部新增「立即生效（文件属性）」按钮，调用官方 `SHObjectProperties` 轻量弹窗当场完成持久化。
-- **账户 → 「登录方式」1:1 复刻 Windows 11 原生四项手风琴卡片**：
-  - 完整呈现 **面部识别 (Windows Hello)**、**指纹识别 (Windows Hello)**、**PIN (Windows Hello)**、**安全密钥** 四张可点击展开/收起卡片，不再跳往 Windows 默认设置。
-- **原生 WinBio 生物识别与 WebAuthn (FIDO2) 硬件能力集成**：
-  - 动态接入官方文档化 `winbio.dll`，支持真实枚举红外摄像头与指纹识别器、提供**应用内交互式指纹录入向导**（`WinBioEnrollBegin/Capture/Commit`）与模板删除（`WinBioDeleteTemplate`）。
-  - 动态接入官方文档化 `webauthn.dll`，实时展示 WebAuthn API 版本与 USB FIDO2 安全密钥，点击「管理 / 验证物理安全密钥」直接唤起 Windows 安全中心独立的 FIDO2 验证弹窗。
+- **蓝牙已连接设备独立分区与电池电量显示（PR #4，Closes #2 — by @kindragos）**：
+  - 在「蓝牙和其他设备」中拆分出独立的 **「已连接的蓝牙设备」** 与 **「已配对与附近设备」** 分区。
+  - 通过 Windows PnP 属性（`SetupDiGetDevicePropertyW` + `DEVPKEY_Bluetooth_Battery`）批量读取蓝牙栈缓存的 BLE GATT / HFP 电量百分比，在已连接设备右侧显示电量胶囊（无额外射频通信开销；不支持电量上报的设备不会误显示 `0%`）。
+- **`Ctrl + K` 全局搜索繁體中文关键词全面补齐（PR #9，Closes #8 — by @kindragos）**：
+  - 为 `catalog()` 全部 27 个设置项补齐与 Windows 11 繁體中文一致的搜索关键词（如 `藍牙 / 滑鼠 / 印表機 / 網路 / 無線 / 飛航模式 / 隱私權 / 應用程式 / 解除安裝 / 螢幕 / 解析度 / 縮放 / 儲存體 / 剪貼簿 / 個人化 / 桌布 / 鎖定畫面 / 工作列`），并补充全量单元测试保障。
+- **社区贡献指南与 Windows 自动化 CI（PR #7，Closes #1 — by @kindragos）**：
+  - 新增 `CONTRIBUTING.md` 本地构建与 PR 协作指南，以及 `.github/workflows/ci.yml`（兼容 SHA-256 仓库格式，自动运行 Windows `cargo check` 与 `cargo test`）。
 
 ## ⚡ 优化改进
 
-- **Windows Hello 硬件与安全模块探测独立并行化**：在软件启动时独立后台预热，进入账户页即可直观展示每项可用性、真实不可用原因及前置状态徽章（TPM 2.0、账户类型、登录密码、WebAuthn 版本）。
-- **应用内一键前提修复**：针对不同缺失前提提供就地操作——内置 `Administrator` 一键打开「创建常规本地账户」弹窗、未设密码一键打开「添加账户密码」弹窗、策略/服务关闭一键启用 `WbioSrvc` 与便捷 PIN 策略。
+- **后台任务进度条升级为悬浮覆盖浮层（方案 B）**：
+  - 将应用卸载进度条与可选功能 DISM 后台配置进度条统一改为不透明悬浮卡片，固定锚定在主内容区左下角（与右下角 `toast-banner` 完全错开），即使在长列表滚动到底部操作也能始终清晰看到实时进度。
 
 ## 🐛 修复的 Bug
 
-- **修复「应用 → 默认应用」点击候选应用后自动跳转到 Windows 默认设置的问题**。
-- **修复「账户 → 管理 PIN / Hello」点击后错误跳转到 Windows 默认设置的问题**。
-- **修复内置 `Administrator`（RID-500）账户误报“已配置 PIN”的检测缺陷**：改为基于当前进程令牌 SID 与 WinRT `KeyCredentialManager::IsSupportedAsync()` 真实判定，与 Windows 原生状态完全一致。
+- **修复「应用」页点击卸载及卸载结束时应用列表与滚动条跳动的问题（Fixes #3 — thanks @kindragos）**：
+  - 将卸载与可选功能进度横幅移出正常文档流改为悬浮覆盖浮层，彻底消除列表布局位移与滚动跳动。
 
 ## 📦 下载文件说明
 
 | 文件名 | 适用场景 |
 | :--- | :--- |
-| `RustWinSettings-0.1.4-x64-setup.exe` | **推荐** — 标准 Windows 10 / 11 安装包（安装时授予管理员权限、支持选语言与接管方式，卸载自动还原） |
-| `RustWinSettings-0.1.4-x64-portable.zip` | 绿色便携压缩包（解压即用，含热键守护程序与 MIT 协议文件，同时用于 v0.1.2 / v0.1.3 热更新） |
-| `RustWinSettings-0.1.4-x64.exe` | 单文件极速体验版（无需安装，直接运行） |
+| `RustWinSettings-0.1.5-x64-setup.exe` | **推荐** — 标准 Windows 10 / 11 安装包（安装时授予管理员权限、支持选语言与接管方式，卸载自动还原） |
+| `RustWinSettings-0.1.5-x64-portable.zip` | 绿色便携压缩包（解压即用，含热键守护程序与 MIT 协议文件，同时用于从 `v0.1.2` / `v0.1.3` / `v0.1.4` 热更新） |
+| `RustWinSettings-0.1.5-x64.exe` | 单文件极速体验版（无需安装，直接运行） |
 | `SHA256SUMS.txt` | 全部发布产物的 SHA-256 校验值（UTF-8 无 BOM） |
 
 > 开源协议：**MIT License** · 项目主页：https://github.com/Loveyou117/RustWinSettings

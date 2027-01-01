@@ -17,60 +17,51 @@ pub struct ChangelogEntry {
 pub const CURRENT_CHANGELOG: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
     date: "2027-01-01",
-    title: "v0.1.4 应用内默认应用管理与 Windows Hello「登录方式」原生重构",
+    title: "v0.1.5 蓝牙电量显示、繁体全局搜索补全与社区协作升级",
     features: &[
-        "应用 → 默认应用升级为三层合规应用内管理引擎：未锁定扩展名直接写入 HKCU\\Software\\Classes 即时生效；受保护扩展名与浏览器协议在 Win 10/11 Pro/Enterprise 上直接写入微软官方 DISM + DefaultAssociationsConfiguration 策略 XML（支持随时一键清除策略托管），全程不自动跳转 Windows 默认设置",
-        "应用 → 默认应用顶部新增「管理任意自定义扩展名（如 .md / .json / .mkv）」查找入口，并在默认应用选择弹窗底部新增「立即生效（文件属性）」按钮，通过官方 SHObjectProperties 直接弹出轻量级文件属性页完成当场持久化",
-        "账户页 1:1 复刻 Windows 11 原生「登录方式」四项可折叠手风琴卡片（面部识别 / 指纹识别 / PIN / 安全密钥），彻底移除此前跳转至 Windows 默认设置的单一按钮",
-        "集成官方 WinBio (winbio.dll) 与 WebAuthn/FIDO2 (webauthn.dll) 硬件能力：支持枚举面部与指纹识别器、应用内原生交互式指纹录入向导与模板删除、实时扫描 USB FIDO2 安全密钥并直接唤起 Windows 安全中心独立 FIDO2 验证弹窗",
+        "蓝牙和其他设备新增独立的「已连接的蓝牙设备」分区与实时电池电量百分比胶囊（感谢社区贡献者 @kindragos 提交 PR #4 / Closes #2）：通过 Windows PnP 属性批量读取 BLE GATT / HFP 缓存电量，无额外射频通信开销",
+        "Ctrl + K 全局搜索完整补齐全部 27 个设置项的繁體中文关键词与单元测试（感谢 @kindragos 提交 PR #9 / Closes #8）：繁体界面下搜索「藍牙 / 網路 / 螢幕 / 印表機 / 隱私權 / 解除安裝 / 工作列」等原生术语均可精准命中",
+        "新增 CONTRIBUTING.md 贡献指南与 Windows GitHub Actions 自动化编译测试 CI（感谢 @kindragos 提交 PR #7 / Closes #1），助力社区高效协作",
     ],
     optimizations: &[
-        "Windows Hello 硬件、TPM 2.0、账户类型与生物识别探测拆分为启动阶段独立并行任务，进入账户页即可即时展示完整状态，不阻塞界面渲染",
-        "账户 → 登录方式中每一项手风琴展开后均展示真实前置检查徽章（TPM 2.0、常规/内置管理员账户、密码状态、WebAuthn 版本）并提供对应的应用内一键修复按钮（创建常规本地账户、添加密码、启用生物识别服务/便捷 PIN 策略）",
+        "应用页卸载进度条与可选功能后台 DISM 进度条统一升级为悬浮覆盖浮层（方案 B），固定显示于主内容区左下角（与右下角 Toast 提示完全错开），在长列表滚动到底部操作时依然全程可见",
     ],
     fixes: &[
-        "修复「应用 → 默认应用」点击候选应用后被动跳转到 Windows 默认设置的问题",
-        "修复「账户 → 管理 PIN / Hello」点击后错误跳转到 Windows 默认设置，以及此前仅检查 Ngc 目录导致内置 Administrator 账户误报“已配置 PIN”的检测缺陷（改为真实校验进程令牌 SID RID-500 与 WinRT KeyCredentialManager 状态）",
+        "修复「应用」页点击卸载及卸载结束时，因进度横幅条件插入/移除文档流导致应用列表与滚动条上下跳动的问题（感谢 @kindragos 反馈 Issue #3 并提供方案分析，Fixes #3）",
     ],
 };
 
 pub const CURRENT_CHANGELOG_TW: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
     date: "2027-01-01",
-    title: "v0.1.4 應用內預設應用程式管理與 Windows Hello「登入方式」原生重構",
+    title: "v0.1.5 藍牙電量顯示、繁體全域搜尋補齊與社群協作升級",
     features: &[
-        "應用程式 → 預設應用程式升級為三層合規應用內管理引擎：未鎖定副檔名直接寫入 HKCU\\Software\\Classes 即時生效；受保護關聯於 Win 10/11 Pro/Enterprise 直接寫入官方 DISM + DefaultAssociationsConfiguration 原則 XML（支援一鍵清除託管），全程不自動跳轉 Windows 預設設定",
-        "應用程式 → 預設應用程式頂部新增「管理任意自訂副檔名（如 .md / .json / .mkv）」入口，彈窗底部新增「立即生效（檔案屬性）」按鈕，透過官方 SHObjectProperties 開啟輕量級檔案屬性頁當場持久化",
-        "帳戶頁 1:1 復刻 Windows 11 原生「登入方式」四項可展開手風琴卡片（臉部辨識 / 指紋辨識 / PIN / 安全性金鑰），移除原本跳轉至 Windows 預設設定的單一按鈕",
-        "整合官方 WinBio (winbio.dll) 與 WebAuthn/FIDO2 (webauthn.dll) 硬體介面：支援列舉臉部與指紋辨識器、應用內互動式指紋登錄精靈與範本刪除、掃描 USB FIDO2 金鑰並直接喚起 Windows 安全性獨立 FIDO2 驗證視窗",
+        "藍牙與其他裝置新增獨立的「已連線的藍牙裝置」分區與電池電量百分比顯示（感謝社群貢獻者 @kindragos 提交 PR #4 / Closes #2）：透過 Windows PnP 屬性批次讀取系統快取電量，無額外射頻開銷",
+        "Ctrl + K 全域搜尋完整補齊全部 27 個設定項的繁體中文關鍵詞與單元測試（感謝 @kindragos 提交 PR #9 / Closes #8）：支援直接搜尋「藍牙 / 網路 / 螢幕 / 印表機 / 隱私權 / 解除安裝 / 工作列」等原生術語",
+        "新增 CONTRIBUTING.md 貢獻指南與 Windows GitHub Actions 自動化編譯測試 CI（感謝 @kindragos 提交 PR #7 / Closes #1）",
     ],
     optimizations: &[
-        "Windows Hello 硬體、TPM 2.0、帳戶類型與生物辨識偵測改為啟動階段獨立平行預熱，開啟帳戶頁即刻顯示狀態",
-        "展開各項登入方式卡片後即時顯示真實前置檢核徽章，並提供應用內一鍵修復按鈕（建立一般本機帳戶、新增密碼、啟用生物辨識服務或便捷 PIN 原則）",
+        "應用程式解除安裝與選用功能背景 DISM 進度列統一改為懸浮覆蓋層（方案 B），固定顯示於主內容區左下角且與右下角 Toast 錯開，捲動長清單時亦可即時檢視進度",
     ],
     fixes: &[
-        "修復「應用程式 → 預設應用程式」點擊候選程式後自動跳轉至 Windows 預設設定的問題",
-        "修復「帳戶 → 管理 PIN / Hello」點擊後跳轉至 Windows 預設設定，以及內建 Administrator 帳戶誤報「已設定 PIN」的偵測缺陷",
+        "修復「應用程式」頁點擊解除安裝及結束時，因進度橫幅插入/移除文件流造成清單與捲軸跳動的問題（感謝 @kindragos 回報 Issue #3，Fixes #3）",
     ],
 };
 
 pub const CURRENT_CHANGELOG_EN: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
     date: "2027-01-01",
-    title: "v0.1.4 In-App Default Apps Manager & Native Windows Hello Sign-in Options",
+    title: "v0.1.5 Bluetooth Battery Level, zh-TW Search Coverage & Community CI",
     features: &[
-        "Upgraded Apps → Default Apps to a 3-layer compliant in-app engine: unlocked extensions bind immediately via HKCU\\Software\\Classes; protected extensions & browser protocols save via official DISM + DefaultAssociationsConfiguration XML policy on Win 10/11 Pro/Enterprise (with one-click Clear Policy) without automatically redirecting to Windows Settings",
-        "Added a 'Manage Any Custom Extension' bar (.md, .json, .mkv, etc.) to Default Apps and an 'Apply Now (Properties)' button in the picker modal using official SHObjectProperties for immediate file-extension persistence without opening Windows Settings",
-        "Rebuilt Accounts → Ways to sign in as a 1:1 Windows 11-style 4-card expandable accordion (Facial recognition / Fingerprint recognition / PIN / Security key), replacing the single redirect button",
-        "Integrated documented WinBio (winbio.dll) and WebAuthn/FIDO2 (webauthn.dll) APIs: real biometric sensor enumeration, in-app interactive fingerprint enrollment wizard & template removal, USB FIDO2 device detection, and standalone Windows Security FIDO2 prompt",
+        "Added a dedicated Connected Bluetooth Devices section with live battery percentage pills under Bluetooth & devices (thanks to contributor @kindragos in PR #4 / Closes #2): reads cached BLE GATT / HFP battery levels from Windows PnP properties with zero RF traffic",
+        "Completed Traditional Chinese (zh-TW) keyword coverage and unit tests across all 27 Ctrl+K global search catalog items (thanks to @kindragos in PR #9 / Closes #8)",
+        "Added CONTRIBUTING.md contributor guide and Windows GitHub Actions check/test CI workflow (thanks to @kindragos in PR #7 / Closes #1)",
     ],
     optimizations: &[
-        "Moved Windows Hello hardware, TPM 2.0, SID, and biometric probing into an independent parallel startup task for fast Accounts page load",
-        "Each expanded sign-in accordion displays live prerequisite badges (TPM 2.0, Built-in vs Regular Account, Password status, WebAuthn version) alongside one-click in-app remediation actions",
+        "Moved app uninstall and optional-feature DISM progress banners into a non-layout-shifting floating overlay anchored at the bottom-left of the main content viewport (clear of bottom-right toasts), staying visible even when scrolled deep inside long app lists",
     ],
     fixes: &[
-        "Fixed Apps → Default Apps automatically redirecting to stock Windows Settings when selecting a candidate handler",
-        "Fixed Accounts → Manage PIN / Hello redirecting to stock Windows Settings and fixed false-positive 'PIN configured' detection on the built-in Administrator (RID-500) account",
+        "Fixed the Apps list and scrollbar jumping vertically when starting or finishing an app uninstall caused by conditional inline banner insertion/removal (thanks to @kindragos for reporting Issue #3, Fixes #3)",
     ],
 };
 
@@ -82,7 +73,7 @@ pub fn changelog_for(lang: ResolvedLang) -> &'static ChangelogEntry {
     }
 }
 
-/// Parse `v0.1.4` or `0.1.4` into `(major, minor, patch)`.
+/// Parse `v0.1.5` or `0.1.5` into `(major, minor, patch)`.
 pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
     let clean = v.trim().trim_start_matches(['v', 'V']);
     let core = clean.split('-').next()?;

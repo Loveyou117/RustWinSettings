@@ -13,7 +13,7 @@ use crate::onboarding::render_onboarding;
 use crate::pages;
 use crate::palette::render_command_palette;
 use crate::theme_engine::{apply_app_theme_diff, category_color};
-use crate::ui::{ghost_icon_button, primary_action_button};
+use crate::ui::{floating_progress_card, ghost_icon_button, primary_action_button};
 use crate::whats_new::render_whats_new;
 use chrono::{Datelike, Local, NaiveDate, Timelike};
 use gpui_kit::assets::IconName;
@@ -5323,7 +5323,54 @@ impl Render for SettingsApp {
                                                     .child(content),
                                             ),
                                     )
-                                    .child(Scrollbar::vertical(&self.main_scroll)),
+                                    .child(Scrollbar::vertical(&self.main_scroll))
+                                    .when(
+                                        self.uninstall_progress.is_some()
+                                            || self.optional_feature_busy.is_some(),
+                                        |panel| {
+                                            let mut stack = v_flex()
+                                                .id("floating-task-overlay")
+                                                .absolute()
+                                                .bottom_5()
+                                                .left_6()
+                                                .w(px(460.0))
+                                                .max_w(px(520.0))
+                                                .gap_2p5()
+                                                .occlude()
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                });
+                                            if let Some((title, desc, pct)) =
+                                                self.uninstall_progress.as_ref()
+                                            {
+                                                stack = stack.child(floating_progress_card(
+                                                    title.clone(),
+                                                    desc.clone(),
+                                                    *pct,
+                                                    cx,
+                                                ));
+                                            }
+                                            if let Some(nm) = self.optional_feature_busy.as_ref() {
+                                                stack = stack.child(floating_progress_card(
+                                                    tr_owned(
+                                                        lang,
+                                                        format!("正在配置 Windows 可选功能「{}」", nm),
+                                                        format!("正在設定 Windows 選用功能「{}」", nm),
+                                                        format!("Configuring optional feature \"{}\"", nm),
+                                                    ),
+                                                    tr(
+                                                        lang,
+                                                        "DISM 正在后台静默下载或移除组件，请耐心等待...",
+                                                        "DISM 正在背景靜默下載或移除元件，請耐心等候...",
+                                                        "DISM is silently configuring the capability in background...",
+                                                    ),
+                                                    55.0,
+                                                    cx,
+                                                ));
+                                            }
+                                            panel.child(stack)
+                                        },
+                                    ),
                             ),
                     ),
             );
