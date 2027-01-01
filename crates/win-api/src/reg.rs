@@ -423,6 +423,7 @@ unsafe extern "system" {
         wide_char_str: *mut u16,
         cch_wide_char: i32,
     ) -> i32;
+    fn GetACP() -> u32;
 }
 
 /// Decodes Windows subprocess stdout/stderr cleanly:
@@ -775,7 +776,11 @@ mod tests {
             "should never contain replacement char: {}",
             decoded
         );
-        // On Simplified Chinese Windows (CP936), this decodes directly to "累积更新"
-        assert_eq!(decoded, "累积更新");
+        // On Simplified Chinese Windows (CP936), this decodes directly to "累积更新".
+        // On other system code pages (e.g. English CI runners using CP1252), decode_cmd_output
+        // follows CP_ACP by design, so only assert the exact text when the host ACP is 936.
+        if unsafe { GetACP() } == 936 {
+            assert_eq!(decoded, "累积更新");
+        }
     }
 }
