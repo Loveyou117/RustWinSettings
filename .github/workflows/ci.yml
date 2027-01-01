@@ -15,8 +15,18 @@ jobs:
     name: Check & Test (Windows)
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      # This repository uses SHA-256 object format; actions/checkout@v4 initializes
+      # a SHA-1 repo and fails with "mismatched algorithms: client sha1; server sha256".
+      # Plain git clone negotiates the object format automatically.
+      - name: Checkout repository (SHA-256 compatible)
+        shell: pwsh
+        run: |
+          git clone --depth=1 "https://github.com/${{ github.repository }}.git" .
+          $pr = "${{ github.event.pull_request.number }}"
+          if ($pr) {
+            git fetch --depth=1 origin "+refs/pull/$pr/head:refs/remotes/pull/$pr/head"
+            git checkout "refs/remotes/pull/$pr/head"
+          }
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
