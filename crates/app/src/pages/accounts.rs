@@ -1008,18 +1008,20 @@ pub fn render(
                                 })
                                 .await;
                             if let Some(path) = picked {
-                                let p2 = path.clone();
                                 let res = cx
                                     .background_executor()
-                                    .spawn(async move { user_media_full::set_user_account_picture(&p2) })
+                                    .spawn(async move { user_media_full::set_user_account_picture(&path) })
                                     .await;
                                 let _ = this.update(cx, |this, cx| {
                                     let l = this.lang();
                                     match res {
                                         Ok(()) => {
-                                            this.signin_options.avatar_path = path;
+                                            // Display the path that actually took effect in HKLM,
+                                            // not the file picked by the user.
+                                            this.signin_options.avatar_path =
+                                                user_media_full::query_account_avatar_path();
                                             this.toast_ok(
-                                                tr(l, "账户头像已更新（重新登录后全面生效）", "帳戶頭像已更新（重新登入後全面生效）", "Account picture updated"),
+                                                tr(l, "账户头像已更新", "帳戶頭像已更新", "Account picture updated"),
                                                 cx,
                                             );
                                         }

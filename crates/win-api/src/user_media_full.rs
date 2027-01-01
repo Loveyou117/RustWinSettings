@@ -47,31 +47,147 @@ pub fn change_local_user_password(username: &str, new_password: &str) -> Result<
     }
 }
 
+/// Thumbnail sizes Windows expects under
+/// `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\<SID>`.
+const AVATAR_IMAGE_SIZES: [u32; 11] = [32, 40, 48, 64, 96, 192, 208, 240, 424, 448, 1080];
+const AVATAR_HKLM_USERS_KEY: &str =
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users";
+const AVATAR_HKCU_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\AccountPicture";
+
+fn ps_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Returns the path of the currently effective Windows account picture.
+///
+/// Explorer, the Start menu and the lock screen read the per-SID multi-size
+/// thumbnails from HKLM; `HKCU\...\AccountPicture\SourceId` is only a legacy
+/// fallback and does not change the displayed picture on its own.
+pub fn query_account_avatar_path() -> String {
+    let sid = query_current_user_sid();
+    if !sid.is_empty() {
+        let key = format!(r"{}\{}", AVATAR_HKLM_USERS_KEY, sid);
+        for size in [448, 240, 192, 96] {
+            if let Some(path) = read_string(Hive::Hklm, &key, &format!("Image{size}")) {
+                if Path::new(&path).is_file() {
+                    return path;
+                }
+            }
+        }
+    }
+    read_string(Hive::Hkcu, AVATAR_HKCU_KEY, "SourceId")
+        .filter(|p| Path::new(p).is_file())
+        .unwrap_or_default()
+}
+
+/// Builds the PowerShell script that generates real resized thumbnails for every
+/// Windows avatar size, registers them under the current user's SID in HKLM,
+/// keeps HKCU SourceId in sync and refreshes the shell caches.
+fn build_account_picture_script(source: &Path, sid: &str) -> String {
+    const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+try {
+    Add-Type -AssemblyName System.Drawing
+    $src = __SRC__
+    $sid = __SID__
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "Avatar source not found: $src" }
+    if ($sid -notmatch '^S-1-\d+(-\d+)+$') { throw "Invalid user SID: $sid" }
+
+    $public = $env:PUBLIC
+    if ([string]::IsNullOrWhiteSpace($public)) { $public = 'C:\Users\Public' }
+    $dir = Join-Path $public ('AccountPictures\' + $sid)
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+
+    $ext = [System.IO.Path]::GetExtension($src).ToLowerInvariant()
+    if ($ext -ne '.png' -and $ext -ne '.jpg' -and $ext -ne '.jpeg' -and $ext -ne '.bmp') { $ext = '.png' }
+    if ($ext -eq '.png') { $fmt = [System.Drawing.Imaging.ImageFormat]::Png }
+    elseif ($ext -eq '.bmp') { $fmt = [System.Drawing.Imaging.ImageFormat]::Bmp }
+    else { $fmt = [System.Drawing.Imaging.ImageFormat]::Jpeg }
+
+    # Windows pairs the per-size ImageNN values with a single CorrelationID (GUID).
+    $guid = [guid]::NewGuid().ToString('B')
+    $reg = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\' + $sid
+    New-Item -Path $reg -Force | Out-Null
+    New-ItemProperty -Path $reg -Name 'CorrelationID' -Value $guid -PropertyType String -Force | Out-Null
+
+    $srcImg = [System.Drawing.Image]::FromFile($src)
+    try {
+        foreach ($s in @(__SIZES__)) {
+            $outPath = Join-Path $dir ($guid + '-Image' + $s + $ext)
+            $bmp = New-Object System.Drawing.Bitmap -ArgumentList $s, $s
+            try {
+                $g = [System.Drawing.Graphics]::FromImage($bmp)
+                try {
+                    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+                    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+                    if ($fmt -eq [System.Drawing.Imaging.ImageFormat]::Jpeg) {
+                        $g.Clear([System.Drawing.Color]::White)
+                    }
+                    # Center-crop to a square before scaling, matching Windows avatar framing.
+                    $side = [Math]::Min($srcImg.Width, $srcImg.Height)
+                    $sx = [int](($srcImg.Width - $side) / 2)
+                    $sy = [int](($srcImg.Height - $side) / 2)
+                    $srcRect = New-Object System.Drawing.Rectangle -ArgumentList $sx, $sy, $side, $side
+                    $dstRect = New-Object System.Drawing.Rectangle -ArgumentList 0, 0, $s, $s
+                    $g.DrawImage($srcImg, $dstRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)
+                } finally { $g.Dispose() }
+                $bmp.Save($outPath, $fmt)
+            } finally { $bmp.Dispose() }
+            New-ItemProperty -Path $reg -Name ('Image' + $s) -Value $outPath -PropertyType String -Force | Out-Null
+            if ($s -eq 448) { $primary = $outPath }
+        }
+    } finally { $srcImg.Dispose() }
+
+    $cu = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AccountPicture'
+    New-Item -Path $cu -Force | Out-Null
+    Set-ItemProperty -Path $cu -Name 'SourceId' -Value $primary
+
+    # Force shell / winlogon to drop cached avatar bitmaps so the change is visible immediately.
+    rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True | Out-Null
+    $explorer = Get-Process -Name explorer -ErrorAction SilentlyContinue
+    if ($explorer) { Stop-Process -Name explorer -Force -ErrorAction Stop }
+    Start-Process -FilePath explorer.exe -ErrorAction Stop
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+"#;
+    SCRIPT
+        .replace("__SRC__", &ps_literal(&source.to_string_lossy()))
+        .replace("__SID__", &ps_literal(sid))
+        .replace(
+            "__SIZES__",
+            &AVATAR_IMAGE_SIZES
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        )
+}
+
 pub fn set_user_account_picture(image_path: &str) -> Result<()> {
     let p = Path::new(image_path.trim());
-    if !p.exists() {
+    if !p.is_file() {
         return Err(anyhow!(
             "{}",
             rws_core::t_cur("所选头像图片不存在", "所選頭像圖片不存在", "Selected avatar image does not exist")
         ));
     }
-    let appdata = std::env::var_os("APPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
-    let pic_dir = appdata.join(r"Microsoft\Windows\AccountPictures");
-    std::fs::create_dir_all(&pic_dir)?;
-    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("png");
-    let dst = pic_dir.join(format!("rws-avatar.{}", ext));
-    std::fs::copy(p, &dst)?;
-    let dst_s = dst.to_string_lossy().to_string();
-
-    write_string(
-        Hive::Hkcu,
-        r"Software\Microsoft\Windows\CurrentVersion\AccountPicture",
-        "SourceId",
-        &dst_s,
-    )?;
-    // Also register in HKLM AccountPicture\Users\<SID> if elevated
+    let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let sid = query_current_user_sid();
+    if sid.is_empty() {
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur(
+                "无法读取当前用户 SID",
+                "無法讀取目前使用者 SID",
+                "Failed to query the current user SID"
+            )
+        ));
+    }
+    let script = build_account_picture_script(&abs, &sid);
     let out = hidden_cmd("powershell")
         .args([
             "-NoProfile",
@@ -79,15 +195,45 @@ pub fn set_user_account_picture(image_path: &str) -> Result<()> {
             "-WindowStyle",
             "Hidden",
             "-Command",
-            &format!(
-                "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $k=\"HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\$sid\"; New-Item -Path $k -Force -ErrorAction SilentlyContinue | Out-Null; foreach($s in 32,40,48,64,96,192,208,240,424,448,1080){{ Set-ItemProperty -Path $k -Name \"Image$s\" -Value '{}' -ErrorAction SilentlyContinue }}",
-                dst_s.replace('\'', "''")
-            ),
+            &script,
         ])
-        .output();
-    let _ = out;
+        .output()?;
+    if !out.status.success() {
+        let detail = decode_cmd_output(&out.stderr);
+        return Err(anyhow!(
+            "{}",
+            rws_core::t_cur_owned(
+                format!("设置账户头像失败（写入系统头像注册表需要管理员权限）：{}", detail.trim()),
+                format!("設定帳戶頭像失敗（寫入系統頭像登錄檔需要系統管理員權限）：{}", detail.trim()),
+                format!("Failed to set account picture (writing HKLM requires Administrator): {}", detail.trim()),
+            )
+        ));
+    }
     broadcast_setting_change("AccountPicture");
     Ok(())
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    use super::*;
+
+    #[test]
+    fn ps_literal_escapes_single_quotes() {
+        assert_eq!(ps_literal(r"C:\a'b.png"), r"'C:\a''b.png'");
+    }
+
+    #[test]
+    fn account_picture_script_targets_sid_and_all_sizes() {
+        let script = build_account_picture_script(
+            Path::new(r"C:\Users\Public\test 'pic'.png"),
+            "S-1-5-21-1-2-3-1001",
+        );
+        assert!(script.contains(r"'C:\Users\Public\test ''pic''.png'"));
+        assert!(script.contains("'S-1-5-21-1-2-3-1001'"));
+        assert!(script.contains("32,40,48,64,96,192,208,240,424,448,1080"));
+        assert!(script.contains("CorrelationID"));
+        assert!(script.contains("UpdatePerUserSystemParameters"));
+    }
 }
 
 pub fn query_signin_options() -> SignInOptionsState {
@@ -109,12 +255,7 @@ pub fn query_signin_options() -> SignInOptionsState {
     )
     .unwrap_or_default();
 
-    let avatar_path = read_string(
-        Hive::Hkcu,
-        r"Software\Microsoft\Windows\CurrentVersion\AccountPicture",
-        "SourceId",
-    )
-    .unwrap_or_default();
+    let avatar_path = query_account_avatar_path();
 
     let passwordless_hello_only = read_dword(
         Hive::Hklm,
