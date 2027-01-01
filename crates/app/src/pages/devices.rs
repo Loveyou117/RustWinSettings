@@ -20,18 +20,33 @@ pub fn render(
     let bt_len = app.bt_devices.len();
     let bt_section = if !app.devices_loaded {
         loading_box(
-            tr(lang, "正在加载蓝牙与外设列表", "正在載入藍牙與周邊裝置清單", "Loading Bluetooth & Devices"),
-            tr(lang, "读取已配对设备与打印机信息...", "正在讀取已配對裝置與印表機資訊...", "Reading paired devices and printers..."),
+            tr(
+                lang,
+                "正在加载蓝牙与外设列表",
+                "正在載入藍牙與周邊裝置清單",
+                "Loading Bluetooth & Devices",
+            ),
+            tr(
+                lang,
+                "读取已配对设备与打印机信息...",
+                "正在讀取已配對裝置與印表機資訊...",
+                "Reading paired devices and printers...",
+            ),
             cx,
         )
+        .into_any_element()
     } else {
-        let mut bt_card = card(cx);
+        let mut bt_conn_card = card(cx);
+        let mut bt_other_card = card(cx);
+        let mut conn_cnt = 0usize;
         for (i, d) in app.bt_devices.iter().enumerate() {
             let raw_addr = d.raw_address;
             let name = d.name.clone();
             let name_pair = d.name.clone();
             let is_remembered = d.remembered;
-            bt_card = bt_card.child(setting_row(
+            let battery = d.battery_percent;
+            let connected = d.connected;
+            let row = setting_row(
                 d.name.clone(),
                 tr_owned(
                     lang,
@@ -52,6 +67,18 @@ pub fn render(
                         d.connected,
                         cx,
                     ))
+                    .when(d.connected, |el| {
+                        // Battery pill only when the device actually reports a
+                        // level; never display a misleading 0%.
+                        match battery {
+                            Some(p) => el.child(status_pill(
+                                SharedString::from(format!("{}%", p)),
+                                false,
+                                cx,
+                            )),
+                            None => el,
+                        }
+                    })
                     .when(!is_remembered, |el| {
                         el.child(primary_action_button(
                             SharedString::from(format!("bt-pair-{}", i)),
@@ -126,11 +153,42 @@ pub fn render(
                     )),
                 i + 1 == bt_len,
                 cx,
+            );
+            if connected {
+                conn_cnt += 1;
+                bt_conn_card = bt_conn_card.child(row);
+            } else {
+                bt_other_card = bt_other_card.child(row);
+            }
+        }
+        if conn_cnt == 0 {
+            bt_conn_card = bt_conn_card.child(setting_row(
+                tr(
+                    lang,
+                    "当前没有已连接的蓝牙设备",
+                    "目前沒有已連線的藍牙裝置",
+                    "No Bluetooth devices currently connected",
+                ),
+                tr(
+                    lang,
+                    "已配对但未连接的设备不会出现在此处",
+                    "已配對但未連線的裝置不會出現在此處",
+                    "Paired but disconnected devices are not listed here",
+                ),
+                div(),
+                true,
+                cx,
             ));
         }
+        let other_cnt = bt_len - conn_cnt;
         if bt_len == 0 {
-            bt_card = bt_card.child(setting_row(
-                tr(lang, "未检测到蓝牙设备", "未偵測到藍牙裝置", "No Bluetooth devices found"),
+            bt_other_card = bt_other_card.child(setting_row(
+                tr(
+                    lang,
+                    "未检测到蓝牙设备",
+                    "未偵測到藍牙裝置",
+                    "No Bluetooth devices found",
+                ),
                 tr(
                     lang,
                     "点击右上角「扫描蓝牙设备」可主动搜索附近可用设备",
@@ -142,7 +200,31 @@ pub fn render(
                 cx,
             ));
         }
-        bt_card
+        let mut bt_section = v_flex()
+            .child(section_title(
+                tr_owned(
+                    lang,
+                    format!("已连接设备（{}）", conn_cnt),
+                    format!("已連線裝置（{}）", conn_cnt),
+                    format!("Connected Devices ({})", conn_cnt),
+                ),
+                cx,
+            ))
+            .child(bt_conn_card);
+        if other_cnt > 0 {
+            bt_section = bt_section
+                .child(section_title(
+                    tr_owned(
+                        lang,
+                        format!("已配对与附近设备（{}）", other_cnt),
+                        format!("已配對與附近裝置（{}）", other_cnt),
+                        format!("Paired & Nearby Devices ({})", other_cnt),
+                    ),
+                    cx,
+                ))
+                .child(bt_other_card);
+        }
+        bt_section.into_any_element()
     };
 
     let mut prn_card = card(cx);
@@ -150,7 +232,12 @@ pub fn render(
     for (i, p) in app.devices.printers.iter().enumerate() {
         prn_card = prn_card.child(setting_row(
             p.clone(),
-            tr(lang, "已安装的本地或虚拟打印机", "已安裝的本機或虛擬印表機", "Installed local or virtual printer"),
+            tr(
+                lang,
+                "已安装的本地或虚拟打印机",
+                "已安裝的本機或虛擬印表機",
+                "Installed local or virtual printer",
+            ),
             div(),
             i + 1 == prn_len,
             cx,
@@ -158,7 +245,12 @@ pub fn render(
     }
     if prn_len == 0 {
         prn_card = prn_card.child(setting_row(
-            tr(lang, "未发现已安装的打印机", "找不到已安裝的印表機", "No installed printers found"),
+            tr(
+                lang,
+                "未发现已安装的打印机",
+                "找不到已安裝的印表機",
+                "No installed printers found",
+            ),
             "",
             div(),
             true,
