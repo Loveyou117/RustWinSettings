@@ -465,6 +465,8 @@ pub struct SettingsApp {
     pub local_users: Vec<LocalUserInfo>,
     pub microsoft_account: MicrosoftAccountInfo,
     pub signin_options: SignInOptionsState,
+    /// Path of the effective Windows account picture shown in the sidebar.
+    pub sidebar_avatar_path: Option<std::path::PathBuf>,
     pub hello_detail: WindowsHelloDetailState,
     pub hello_detail_loaded: bool,
     pub hello_expanded: Option<HelloMethod>,
@@ -521,6 +523,33 @@ pub struct SettingsApp {
     pub status_message: Option<(String, bool)>,
     pub toast_epoch: u64,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Resolves the effective Windows account picture for the signed-in user.
+/// Explorer/Start/lock screen read the per-SID multi-size thumbnails from HKLM,
+/// so prefer those over the legacy HKCU `SourceId` value.
+fn resolve_sidebar_avatar_path() -> Option<std::path::PathBuf> {
+    use rws_win_api::reg::{Hive, read_string};
+    let sid = rws_win_api::user_media_full::query_current_user_sid();
+    if !sid.is_empty() {
+        let key = format!(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}"
+        );
+        for size in [448, 240, 192, 96] {
+            if let Some(path) = read_string(Hive::Hklm, &key, &format!("Image{size}")) {
+                if std::path::Path::new(&path).is_file() {
+                    return Some(std::path::PathBuf::from(path));
+                }
+            }
+        }
+    }
+    read_string(
+        Hive::Hkcu,
+        r"Software\Microsoft\Windows\CurrentVersion\AccountPicture",
+        "SourceId",
+    )
+    .filter(|p| std::path::Path::new(p).is_file())
+    .map(std::path::PathBuf::from)
 }
 
 impl SettingsApp {
@@ -588,6 +617,7 @@ impl SettingsApp {
         let notif_share = system_full::query_notif_and_share();
         let pers_extras = pers_apps_full::query_personalization_extras();
         let signin_options = user_media_full::query_signin_options();
+        let sidebar_avatar_path = resolve_sidebar_avatar_path();
         let time_lang_extras = user_media_full::query_time_lang_extras();
         let gaming_extras = user_media_full::query_gaming_extras();
         let (cur_scheme_init, is_custom_cur, cur_schemes_init) =
@@ -1440,6 +1470,7 @@ impl SettingsApp {
             local_users: Vec::new(),
             microsoft_account,
             signin_options,
+            sidebar_avatar_path,
             hello_detail: WindowsHelloDetailState::default(),
             hello_detail_loaded: false,
             hello_expanded: None,
@@ -1608,6 +1639,16 @@ impl SettingsApp {
 
     pub fn lang(&self) -> ResolvedLang {
         ResolvedLang::from_pref(self.config.language)
+    }
+
+    /// Reloads the effective account picture for the sidebar and account page.
+    pub fn refresh_sidebar_avatar(&mut self) {
+        self.sidebar_avatar_path = resolve_sidebar_avatar_path();
+        self.signin_options.avatar_path = self
+            .sidebar_avatar_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
     }
 
     pub fn apply_route(&mut self, route: SettingsRoute, cx: &mut Context<Self>) {
@@ -4517,6 +4558,7 @@ impl SettingsApp {
         self.windows_update = privacy_update::query_windows_update();
         self.active_hours = native_pages::query_active_hours();
         self.time_lang = accounts_time::query_time_language();
+        self.refresh_sidebar_avatar();
         self.apps_loaded = false;
         self.devices_loaded = false;
         self.wifi_loaded = false;
@@ -5105,6 +5147,7 @@ impl Render for SettingsApp {
                         div()
                             .size(px(32.0))
                             .rounded_full()
+                            .overflow_hidden()
                             .bg(cx.theme().primary.opacity(0.20))
                             .border_1()
                             .border_color(cx.theme().primary.opacity(0.45))
@@ -5112,13 +5155,18 @@ impl Render for SettingsApp {
                             .items_center()
                             .justify_center()
                             .flex_shrink_0()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().primary)
-                                    .child(user_initial),
-                            ),
+                            .when_some(self.sidebar_avatar_path.clone(), |el, path| {
+                                el.child(img(path).size_full().object_fit(ObjectFit::Cover))
+                            })
+                            .when(self.sidebar_avatar_path.is_none(), |el| {
+                                el.child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().primary)
+                                        .child(user_initial),
+                                )
+                            }),
                     )
                     .when(!collapsed, |el| {
                         el.child(

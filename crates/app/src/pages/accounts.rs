@@ -1018,6 +1018,7 @@ pub fn render(
                                     match res {
                                         Ok(()) => {
                                             this.signin_options.avatar_path = path;
+                                            this.refresh_sidebar_avatar();
                                             this.toast_ok(
                                                 tr(l, "账户头像已更新（重新登录后全面生效）", "帳戶頭像已更新（重新登入後全面生效）", "Account picture updated"),
                                                 cx,
