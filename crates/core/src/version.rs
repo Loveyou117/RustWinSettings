@@ -20,7 +20,7 @@ pub const CURRENT_CHANGELOG: ChangelogEntry = ChangelogEntry {
     title: "v0.1.6 极速瞬开重构：Win+I 10ms / Smooth 22ms 秒出与 5.5MB 托盘驻留",
     features: &[
         "新增「后台极速唤醒（关闭窗口时隐藏到系统托盘）」模式与原生 Win32 系统托盘图标（感谢 @stacer 反馈 Issue #10）：关闭窗口时自动调用 K32EmptyWorkingSet 将内存压缩至约 5.5 MB 且 0% 空闲 CPU，Win + I 实测均值 10.8 ms 瞬开，可在「软件设置 → 启动与接管」随时开关或从托盘右键彻底退出",
-        "支持 --background 开机静默预热启动（登录 Windows 后静默进入托盘不弹窗）与 --quit 优雅退出指令，开机后首次按 Win + I 即可秒出",
+        "支持 --background 开机静默预热启动（登录 Windows 后静默进入托盘不弹窗）与 --quit 优雅退出指令，且已在安装包任务页（默认勾选）与首次引导「接管与联动」中全面接入开机默认预热，开机后首次按 Win + I 即可秒出",
         "新增轻量级非提权协议中继 rws-hotkey.exe --open：Smooth 任务栏、资源管理器与桌面右键触发 ms-settings: 时直接经由跨权限 Named Pipe 唤醒并精准切页，绕过 Windows AppInfo 提权代理，实测均值仅 22.4 ms",
     ],
     optimizations: &[
@@ -40,7 +40,7 @@ pub const CURRENT_CHANGELOG_TW: ChangelogEntry = ChangelogEntry {
     title: "v0.1.6 極速瞬開重構：Win+I 10ms / Smooth 22ms 秒開與 5.5MB 系統匣駐留",
     features: &[
         "新增「背景極速喚醒（關閉視窗時隱藏至系統匣）」模式與原生 Win32 系統匣圖示（感謝 @stacer 回報 Issue #10）：關閉視窗時自動透過 K32EmptyWorkingSet 將記憶體壓縮至約 5.5 MB 且 0% 閒置 CPU，Win + I 實測均值 10.8 ms 瞬開，可於「軟體設定 → 啟動與接管」隨時切換或從系統匣右鍵徹底結束",
-        "支援 --background 開機靜默預熱啟動與 --quit 優雅結束指令，登入 Windows 後首次按下 Win + I 即可秒開",
+        "支援 --background 開機靜默預熱啟動與 --quit 優雅結束指令，並已於安裝程式任務頁（預設勾選）與首次引導「接管與聯動」全面接入開機預設預熱，登入 Windows 後首次按下 Win + I 即可秒開",
         "新增輕量級非提權通訊協定中繼 rws-hotkey.exe --open：從 Smooth 工作列與桌面右鍵觸發 ms-settings: 時直接透過跨權限 Named Pipe 喚醒並切換分頁，繞過 Windows AppInfo 提權代理，實測均值僅 22.4 ms",
     ],
     optimizations: &[
@@ -60,7 +60,7 @@ pub const CURRENT_CHANGELOG_EN: ChangelogEntry = ChangelogEntry {
     title: "v0.1.6 Instant-Wake Overhaul: 10ms Win+I, 22ms Smooth Relay & 5.5MB Tray Mode",
     features: &[
         "Added Instant Wake (Keep Resident in System Tray) mode with a native Win32 system tray icon (thanks @stacer for reporting Issue #10): closing hides to tray and trims working-set RAM to ~5.5 MB via K32EmptyWorkingSet at 0% idle CPU, waking on Win + I in ~10.8 ms (toggleable anytime in App Settings → Startup & Takeover)",
-        "Added --background silent startup pre-warming (logon task without popping a window) and --quit graceful shutdown CLI flag",
+        "Added --background silent startup pre-warming (logon task without popping a window) and --quit graceful shutdown CLI flag, now integrated into both the installer wizard (checked by default) and the first-run onboarding wizard",
         "Added lightweight non-elevated URI relay (rws-hotkey.exe --open): Smooth taskbar and Desktop right-click ms-settings: links wake and route the resident elevated app via cross-IL Named Pipe in ~22.4 ms, bypassing Windows AppInfo elevation broker overhead",
     ],
     optimizations: &[

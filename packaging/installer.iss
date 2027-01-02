@@ -49,6 +49,8 @@ chinesesimplified.TakeoverGroup=Windows 系统设置接管方式（卸载时自�
 chinesesimplified.TakeoverNone=暂不接管系统默认设置（作为独立程序使用）
 chinesesimplified.TakeoverHotkey=仅接管 Win + I 快捷键（开机自动守护快捷键）
 chinesesimplified.TakeoverFull=全面接管系统设置入口（Win + I、ms-settings: 协议与桌面右键「显示设置 / 个性化」）
+chinesesimplified.StartupGroup=开机默认预热与极速唤醒：
+chinesesimplified.AutostartPrewarm=开机静默预热到系统托盘（推荐，约 5.5 MB 内存，开机首次 Win + I 即秒开）
 chinesesimplified.RestoreShortcut=还原 Windows 默认设置
 chinesesimplified.LaunchNow=立即启动 RustWinSettings
 
@@ -56,6 +58,8 @@ chinesetraditional.TakeoverGroup=Windows 系統設定接管方式（解除安裝
 chinesetraditional.TakeoverNone=暫不接管系統預設設定（作為獨立程式使用）
 chinesetraditional.TakeoverHotkey=僅接管 Win + I 快速鍵（開機自動守護快速鍵）
 chinesetraditional.TakeoverFull=全面接管系統設定入口（Win + I、ms-settings: 協定與桌面右鍵「顯示設定 / 個人化」）
+chinesetraditional.StartupGroup=開機預設預熱與極速喚醒：
+chinesetraditional.AutostartPrewarm=開機靜默預熱至系統匣（推薦，約 5.5 MB 記憶體，開機首次 Win + I 即秒開）
 chinesetraditional.RestoreShortcut=還原 Windows 預設設定
 chinesetraditional.LaunchNow=立即啟動 RustWinSettings
 
@@ -63,11 +67,14 @@ english.TakeoverGroup=Windows Settings Takeover Mode (fully restored on uninstal
 english.TakeoverNone=Do not replace Windows Settings (standalone app only)
 english.TakeoverHotkey=Intercept Win + I hotkey only (auto-start hotkey daemon)
 english.TakeoverFull=Full takeover (Win + I, ms-settings: protocol, Desktop Display & Personalize)
+english.StartupGroup=Startup Pre-warming & Instant Wake:
+english.AutostartPrewarm=Silently pre-warm in system tray at login (Recommended, ~5.5 MB RAM, instant Win + I)
 english.RestoreShortcut=Restore Windows Default Settings
 english.LaunchNow=Launch RustWinSettings now
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "autostart_prewarm"; Description: "{cm:AutostartPrewarm}"; GroupDescription: "{cm:StartupGroup}"
 Name: "takeover_none"; Description: "{cm:TakeoverNone}"; GroupDescription: "{cm:TakeoverGroup}"; Flags: exclusive unchecked
 Name: "takeover_hotkey"; Description: "{cm:TakeoverHotkey}"; GroupDescription: "{cm:TakeoverGroup}"; Flags: exclusive
 Name: "takeover_full"; Description: "{cm:TakeoverFull}"; GroupDescription: "{cm:TakeoverGroup}"; Flags: exclusive unchecked
@@ -88,6 +95,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=none"; Flags: runhidden waituntilterminated; Tasks: takeover_none
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=hotkey"; Flags: runhidden waituntilterminated; Tasks: takeover_hotkey
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language} --takeover=full"; Flags: runhidden waituntilterminated; Tasks: takeover_full
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --prewarm=on"; Flags: runhidden waituntilterminated; Tasks: autostart_prewarm
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --prewarm=off"; Flags: runhidden waituntilterminated; Tasks: not autostart_prewarm
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]

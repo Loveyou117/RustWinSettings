@@ -80,6 +80,19 @@ fn main() {
                         cfg.intercept_desktop_context = false;
                     }
                 }
+            } else if let Some(prewarm) = a.strip_prefix("--prewarm=") {
+                match prewarm.to_lowercase().as_str() {
+                    "on" | "1" | "true" => {
+                        cfg.autostart_app = true;
+                        cfg.keep_resident_in_background = true;
+                        let _ = integration::set_app_autostart(true);
+                    }
+                    "off" | "0" | "false" => {
+                        cfg.autostart_app = false;
+                        let _ = integration::set_app_autostart(false);
+                    }
+                    _ => {}
+                }
             }
         }
         let caps = query_windows_capabilities();

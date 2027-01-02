@@ -14,8 +14,7 @@ use gpui_kit::*;
 use rws_core::{
     AccentPreset, DarkShade, Density, MaterialStyle, ThemePreference, TintLevel, tr, tr_owned,
 };
-use rws_shell_suite::smooth;
-use rws_win_api::integration;
+use rws_win_api::{integration, tray};
 
 pub fn render_onboarding(
     app: &mut SettingsApp,
@@ -665,12 +664,103 @@ fn render_step_appearance(
 
 fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
     let lang = app.lang();
-    let smooth_bound = !app.smooth.config.tool_settings.trim().is_empty();
 
     v_flex()
         .gap_3()
         .child(
             card(cx)
+                .child(switch_row(
+                    "ob-prewarm-autostart",
+                    tr(
+                        lang,
+                        "开机默认静默预热启动本软件（推荐）",
+                        "開機預設靜默預熱啟動本軟體（推薦）",
+                        "Pre-warm in System Tray at Windows Startup (Recommended)",
+                    ),
+                    tr(
+                        lang,
+                        "登录 Windows 时静默常驻托盘（不弹窗、约占 5.5 MB 内存），开机首次按 Win + I 即可 10ms 秒开",
+                        "登入 Windows 時靜默常駐系統匣（不彈窗、約佔 5.5 MB 記憶體），開機首次按 Win + I 即可 10ms 秒開",
+                        "Silently pre-warm in system tray at login (~5.5 MB RAM, no window) for instant ~10ms Win + I wake",
+                    ),
+                    app.integration.app_autostart,
+                    false,
+                    cx,
+                    cx.listener(|this, checked: &bool, _, cx| {
+                        let val = *checked;
+                        this.config.autostart_app = val;
+                        this.integration.app_autostart = val;
+                        if val && !this.config.keep_resident_in_background {
+                            this.config.keep_resident_in_background = true;
+                            tray::start_tray_icon(this.ipc_tx.clone());
+                        }
+                        this.save_config_async(cx);
+                        cx.spawn(async move |this, cx| {
+                            let (res, st) = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    let r = integration::set_app_autostart(val);
+                                    (r, integration::query_integration_state())
+                                })
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.integration = st;
+                                let l = this.lang();
+                                match res {
+                                    Ok(()) => this.toast_ok(
+                                        if val {
+                                            tr(
+                                                l,
+                                                "已开启开机静默预热（下次登录 Windows 自动在托盘就绪）",
+                                                "已開啟開機靜默預熱（下次登入 Windows 自動於系統匣就緒）",
+                                                "Startup pre-warming enabled (silently ready in tray at login)",
+                                            )
+                                        } else {
+                                            tr(
+                                                l,
+                                                "已关闭开机静默预热启动",
+                                                "已關閉開機靜默預熱啟動",
+                                                "Startup pre-warming disabled",
+                                            )
+                                        },
+                                        cx,
+                                    ),
+                                    Err(e) => this.toast_err(format!("{}", e), cx),
+                                }
+                            });
+                        })
+                        .detach();
+                    }),
+                ))
+                .child(switch_row(
+                    "ob-resident-tray",
+                    tr(
+                        lang,
+                        "后台极速唤醒（关闭窗口时隐藏到系统托盘）",
+                        "背景極速喚醒（關閉視窗時隱藏至系統匣）",
+                        "Instant Wake (Hide to System Tray on Close)",
+                    ),
+                    tr(
+                        lang,
+                        "关闭窗口时自动压缩内存至约 5.5 MB 且 0% 空闲 CPU，可随时从托盘右键彻底退出",
+                        "關閉視窗時自動壓縮記憶體至約 5.5 MB 且 0% 閒置 CPU，可隨時從系統匣右鍵徹底結束",
+                        "Trims RAM to ~5.5 MB with 0% idle CPU on close; right-click tray icon anytime to quit",
+                    ),
+                    app.config.keep_resident_in_background,
+                    false,
+                    cx,
+                    cx.listener(|this, checked: &bool, _, cx| {
+                        let val = *checked;
+                        this.config.keep_resident_in_background = val;
+                        this.save_config_async(cx);
+                        if val {
+                            tray::start_tray_icon(this.ipc_tx.clone());
+                        } else {
+                            tray::stop_tray_icon();
+                        }
+                        cx.notify();
+                    }),
+                ))
                 .child(switch_row(
                     "ob-win-i",
                     tr(
@@ -681,9 +771,9 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                     ),
                     tr(
                         lang,
-                        "启动仅 230 KB 的 rws-hotkey 守护程序，按 Win + I 瞬间唤起 RustWinSettings",
-                        "啟動僅 230 KB 的 rws-hotkey 守護程式，按 Win + I 瞬間喚起 RustWinSettings",
-                        "Run the lightweight 230 KB rws-hotkey daemon so Win + I opens RustWinSettings",
+                        "启动轻量级 rws-hotkey 守护程序，按 Win + I 瞬间唤起 RustWinSettings",
+                        "啟動輕量級 rws-hotkey 守護程式，按 Win + I 瞬間喚起 RustWinSettings",
+                        "Run the lightweight rws-hotkey daemon so Win + I opens RustWinSettings",
                     ),
                     app.integration.hotkey_daemon_running,
                     false,
@@ -719,7 +809,7 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                 .child(switch_row(
                     "ob-ms-proto",
                     tr(lang, "接管用户级 ms-settings: 协议（100% 可逆）", "接管使用者級 ms-settings: 協定（100% 可逆）", "Take over user-level ms-settings: protocol (reversible)"),
-                    tr(lang, "点击外部设置链接时直接打开本软件对应原生分区", "點擊外部設定連結時直接開啟本軟體對應原生分區", "Route external ms-settings: links directly to the matching page"),
+                    tr(lang, "通过非提权极速中继接管 Smooth、外部设置链接与控制面板跳转", "透過非提權極速中繼接管 Smooth、外部設定連結與控制台跳轉", "Route Smooth & external ms-settings: links directly via fast non-elevated relay"),
                     app.integration.ms_settings_intercepted,
                     false,
                     cx,
@@ -738,32 +828,6 @@ fn render_step_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> 
                             tr(l, "已更新 ms-settings: 协议接管", "已更新 ms-settings: 協定接管", "ms-settings: protocol takeover updated"),
                             cx,
                         );
-                    }),
-                ))
-                .child(switch_row(
-                    "ob-smooth-bind",
-                    tr(lang, "自动接入 Smooth 任务栏默认设置 ([tools].settings)", "自動接入 Smooth 工作列預設設定 ([tools].settings)", "Bind Smooth taskbar Settings button ([tools].settings)"),
-                    tr(lang, "写入 Smooth config.toml，点击任务栏设置即启动本软件", "寫入 Smooth config.toml，點擊工作列設定即啟動本軟體", "Write RustWinSettings to Smooth config.toml for one-click launch"),
-                    smooth_bound,
-                    false,
-                    cx,
-                    cx.listener(|this, checked: &bool, _, cx| {
-                        let res = if *checked {
-                            smooth::bind_this_app_as_smooth_settings().map(|_| ())
-                        } else {
-                            smooth::clear_smooth_settings_binding()
-                        };
-                        let l = this.lang();
-                        match res {
-                            Ok(()) => {
-                                this.smooth = smooth::inspect_smooth();
-                                this.toast_ok(
-                                    tr(l, "已更新 Smooth 设置联动", "已更新 Smooth 設定聯動", "Smooth taskbar binding updated"),
-                                    cx,
-                                );
-                            }
-                            Err(e) => this.toast_err(format!("{}", e), cx),
-                        }
                     }),
                 ))
                 .child(switch_row(
@@ -851,6 +915,24 @@ fn render_step_finish(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                 .child(summary_row(
                     tr(lang, "界面圆角大小", "介面圓角大小", "Corner Radius"),
                     format!("{:.0} px", app.config.corner_radius_px),
+                    cx,
+                ))
+                .child(summary_row(
+                    tr(lang, "开机默认静默预热", "開機預設靜默預熱", "Startup Pre-warming"),
+                    if app.integration.app_autostart {
+                        tr(lang, "已开启（--background 托盘驻留）", "已開啟（--background 系統匣駐留）", "Enabled (--background tray)").into()
+                    } else {
+                        tr(lang, "未开启", "未開啟", "Disabled").into()
+                    },
+                    cx,
+                ))
+                .child(summary_row(
+                    tr(lang, "后台极速唤醒", "背景極速喚醒", "Instant Wake Mode"),
+                    if app.config.keep_resident_in_background {
+                        tr(lang, "已开启（关闭隐藏至托盘）", "已開啟（關閉隱藏至系統匣）", "Enabled (hide to tray)").into()
+                    } else {
+                        tr(lang, "已关闭（直接退出）", "已關閉（直接結束）", "Disabled (exit on close)").into()
+                    },
                     cx,
                 ))
                 .child(summary_row(
