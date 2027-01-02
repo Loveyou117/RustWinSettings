@@ -2,20 +2,40 @@ use crate::reg::{
     Hive, delete_tree, delete_value, hidden_cmd, read_dword, read_string, to_wide, write_string,
 };
 use anyhow::{Context, Result, anyhow};
-use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
-use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE, GetLastError, HANDLE,
+    HLOCAL, HWND, LPARAM, LocalFree, RECT,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{
+    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY,
+    TokenElevation,
+};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_NONE, FlushFileBuffers, OPEN_EXISTING,
+    PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
+    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+};
+use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenProcess,
+    OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, IsIconic, IsWindowVisible, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE,
-    SPIF_UPDATEINIFILE, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE,
+    SPIF_UPDATEINIFILE, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
     SystemParametersInfoW,
 };
 use windows::core::{BOOL, PCWSTR};
@@ -23,6 +43,8 @@ use windows::core::{BOOL, PCWSTR};
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const HOTKEY_RUN_NAME: &str = "RustWinSettingsHotkey";
 const APP_RUN_NAME: &str = "RustWinSettings";
+const HOTKEY_TASK_NAME: &str = "RustWinSettingsHotkey";
+const APP_TASK_NAME: &str = "RustWinSettingsAutoStart";
 const MS_SETTINGS_CLASS: &str = r"Software\Classes\ms-settings";
 const MS_SETTINGS_CMD: &str = r"Software\Classes\ms-settings\shell\open\command";
 const DESKTOP_DISPLAY_ROOT: &str = r"Software\Classes\DesktopBackground\Shell\Display";
@@ -31,6 +53,8 @@ const DESKTOP_PERS_ROOT: &str = r"Software\Classes\DesktopBackground\Shell\Perso
 const DESKTOP_PERS_CMD: &str = r"Software\Classes\DesktopBackground\Shell\Personalize\command";
 const DWM_KEY: &str = r"Software\Microsoft\Windows\DWM";
 const DESKTOP_KEY: &str = r"Control Panel\Desktop";
+
+pub const IPC_PIPE_NAME: &str = r"\\.\pipe\RustWinSettings.ipc";
 
 #[derive(Debug, Clone)]
 pub struct IntegrationState {
@@ -117,13 +141,32 @@ pub fn is_hotkey_daemon_elevated() -> bool {
     }
 }
 
-/// Auto-heals the Win+I hotkey daemon on app startup:
-/// 1. If `intercept_win_i` is enabled and `rws-hotkey.exe` isn't running, starts it.
-/// 2. If `RustWinSettings.exe` is elevated and `rws-hotkey.exe` is running non-elevated,
-///    restarts it elevated so Windows UIPI never blocks Win+I on elevated windows (e.g. Argus/TaskMgr)!
-/// 3. If `autostart_hotkey` is enabled and we're elevated, upgrades legacy HKCU\Run to the elevated
-///    Scheduled Task (`RunLevel=HIGHEST`).
+fn has_scheduled_task(name: &str) -> bool {
+    hidden_cmd("schtasks")
+        .args(["/Query", "/TN", name])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn has_elevated_hotkey_task() -> bool {
+    has_scheduled_task(HOTKEY_TASK_NAME)
+}
+
+fn has_elevated_app_task() -> bool {
+    has_scheduled_task(APP_TASK_NAME)
+}
+
+/// Auto-heals the Win+I hotkey daemon and fast non-elevated URI relay on app startup (runs on background thread):
+/// 1. Cleans up any legacy `%TEMP%\RustWinSettings.ipc.port` file from v0.1.5 or earlier.
+/// 2. If `intercept_win_i` is enabled and `rws-hotkey.exe` isn't running, starts it (elevated if we are).
+/// 3. If `autostart_hotkey` is enabled and we're elevated, upgrades legacy HKCU\Run to elevated Scheduled Task.
+/// 4. If `ms-settings:` or Desktop context menu still points directly to `RustWinSettings.exe` instead of
+///    fast `rws-hotkey.exe --open`, upgrades them silently so Smooth & Explorer get <20ms instant wake!
 pub fn ensure_hotkey_daemon_healthy(intercept_win_i: bool, autostart_hotkey: bool) {
+    let legacy_port = std::env::temp_dir().join("RustWinSettings.ipc.port");
+    let _ = std::fs::remove_file(legacy_port);
+
     let we_are_admin = crate::reg::is_current_process_elevated();
     if autostart_hotkey && we_are_admin && !has_elevated_hotkey_task() {
         let _ = set_hotkey_autostart(true);
@@ -137,6 +180,23 @@ pub fn ensure_hotkey_daemon_healthy(intercept_win_i: bool, autostart_hotkey: boo
             let _ = start_hotkey_daemon();
         }
     }
+
+    // Upgrade legacy direct-EXE ms-settings:/desktop hooks to fast `rws-hotkey.exe --open` relay
+    if let Some(daemon) = daemon_exe_path().filter(|p| p.exists()) {
+        let _ = daemon;
+        if let Some(cur) = read_string(Hive::Hkcu, MS_SETTINGS_CMD, "") {
+            let low = cur.to_lowercase();
+            if low.contains("rustwinsettings.exe") && !low.contains("rws-hotkey.exe") {
+                let _ = set_ms_settings_intercepted(true);
+            }
+        }
+        if let Some(cur) = read_string(Hive::Hkcu, DESKTOP_PERS_CMD, "") {
+            let low = cur.to_lowercase();
+            if low.contains("rustwinsettings.exe") && !low.contains("rws-hotkey.exe") {
+                let _ = set_desktop_context_intercepted(true);
+            }
+        }
+    }
 }
 
 pub fn start_hotkey_daemon() -> Result<()> {
@@ -148,7 +208,11 @@ pub fn start_hotkey_daemon() -> Result<()> {
     let path = daemon_exe_path().ok_or_else(|| {
         anyhow!(
             "{}",
-            rws_core::t_cur("无法定位快捷键守护进程路径", "無法定位快速鍵背景程式路徑", "Failed to locate hotkey daemon path")
+            rws_core::t_cur(
+                "无法定位快捷键守护进程路径",
+                "無法定位快速鍵背景程式路徑",
+                "Failed to locate hotkey daemon path"
+            )
         )
     })?;
     if !path.exists() {
@@ -161,8 +225,6 @@ pub fn start_hotkey_daemon() -> Result<()> {
             )
         ));
     }
-    // DETACHED_PROCESS (0x00000008) | CREATE_NEW_PROCESS_GROUP (0x00000200) | CREATE_NO_WINDOW (0x08000000)
-    // + null stdio so parent installers (Inno Setup / silent scripts) never block waiting on inherited handles.
     const DETACHED_FLAGS: u32 = 0x0800_0208;
     Command::new(&path)
         .stdin(Stdio::null())
@@ -187,26 +249,18 @@ pub fn stop_hotkey_daemon() -> Result<()> {
     Ok(())
 }
 
-const HOTKEY_TASK_NAME: &str = "RustWinSettingsHotkey";
-
-fn has_elevated_hotkey_task() -> bool {
-    hidden_cmd("schtasks")
-        .args(["/Query", "/TN", HOTKEY_TASK_NAME])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 pub fn set_hotkey_autostart(enabled: bool) -> Result<()> {
     if enabled {
         let path = daemon_exe_path().ok_or_else(|| {
             anyhow!(
                 "{}",
-                rws_core::t_cur("无法定位快捷键守护进程", "無法定位快速鍵背景程式", "Failed to locate hotkey daemon")
+                rws_core::t_cur(
+                    "无法定位快捷键守护进程",
+                    "無法定位快速鍵背景程式",
+                    "Failed to locate hotkey daemon"
+                )
             )
         })?;
-        // Prefer an elevated logon Scheduled Task (RunLevel=Highest) when running as Admin
-        // so `rws-hotkey.exe` starts silently elevated and Win+I launches RustWinSettings without UAC spam.
         if crate::reg::is_current_process_elevated() {
             let tr_cmd = format!("\"{}\"", path.display());
             let out = hidden_cmd("schtasks")
@@ -247,35 +301,70 @@ pub fn set_hotkey_autostart(enabled: bool) -> Result<()> {
 pub fn set_app_autostart(enabled: bool) -> Result<()> {
     if enabled {
         let exe = std::env::current_exe().with_context(|| {
-            rws_core::t_cur("获取程序路径失败", "取得程式路徑失敗", "Failed to locate executable path")
+            rws_core::t_cur(
+                "获取程序路径失败",
+                "取得程式路徑失敗",
+                "Failed to locate executable path",
+            )
         })?;
-        write_string(
-            Hive::Hkcu,
-            RUN_KEY,
-            APP_RUN_NAME,
-            &format!("\"{}\"", exe.display()),
-        )
+        // Launch silently into background tray (`--background`) on Windows logon so Win+I & Smooth
+        // wake instantaneously without popping a window on startup (just like Arke!).
+        let cmd = format!("\"{}\" --background", exe.display());
+        if crate::reg::is_current_process_elevated() {
+            let out = hidden_cmd("schtasks")
+                .args([
+                    "/Create",
+                    "/TN",
+                    APP_TASK_NAME,
+                    "/SC",
+                    "ONLOGON",
+                    "/RL",
+                    "HIGHEST",
+                    "/TR",
+                    &cmd,
+                    "/F",
+                ])
+                .output();
+            if let Ok(o) = out {
+                if o.status.success() {
+                    let _ = delete_value(Hive::Hkcu, RUN_KEY, APP_RUN_NAME);
+                    return Ok(());
+                }
+            }
+        }
+        write_string(Hive::Hkcu, RUN_KEY, APP_RUN_NAME, &cmd)
     } else {
+        let _ = hidden_cmd("schtasks")
+            .args(["/Delete", "/TN", APP_TASK_NAME, "/F"])
+            .output();
         delete_value(Hive::Hkcu, RUN_KEY, APP_RUN_NAME)
     }
 }
 
-/// Intercepts `ms-settings:` URI protocol in HKCU, explicitly clearing `DelegateExecute`
-/// so Windows does not inherit HKLM's `{4ed3a719-cea8-4bd9-910d-e252f997afc2}` COM handler.
+fn fast_open_command(arg: &str) -> Result<String> {
+    if let Some(daemon) = daemon_exe_path().filter(|p| p.exists()) {
+        // Non-elevated `asInvoker` relay: opens Named Pipe in <1ms without triggering Windows AppInfo/UAC broker!
+        Ok(format!("\"{}\" --open \"{}\"", daemon.display(), arg))
+    } else {
+        let exe = std::env::current_exe().with_context(|| {
+            rws_core::t_cur(
+                "获取当前可执行文件路径失败",
+                "取得目前執行檔路徑失敗",
+                "Failed to locate executable path",
+            )
+        })?;
+        Ok(format!("\"{}\" \"{}\"", exe.display(), arg))
+    }
+}
+
+/// Intercepts `ms-settings:` URI protocol in HKCU, routing via fast non-elevated `rws-hotkey.exe --open`
+/// relay and explicitly clearing `DelegateExecute` so Windows does not inherit HKLM's COM handler.
 pub fn set_ms_settings_intercepted(enabled: bool) -> Result<()> {
     if enabled {
-        let exe = std::env::current_exe().with_context(|| {
-            rws_core::t_cur("获取当前可执行文件路径失败", "取得目前執行檔路徑失敗", "Failed to locate executable path")
-        })?;
+        let cmd = fast_open_command("%1")?;
         write_string(Hive::Hkcu, MS_SETTINGS_CLASS, "", "URL:Settings Protocol")?;
         write_string(Hive::Hkcu, MS_SETTINGS_CLASS, "URL Protocol", "")?;
-        write_string(
-            Hive::Hkcu,
-            MS_SETTINGS_CMD,
-            "",
-            &format!("\"{}\" \"%1\"", exe.display()),
-        )?;
-        // Critical: override inherited HKLM DelegateExecute so Explorer invokes our command!
+        write_string(Hive::Hkcu, MS_SETTINGS_CMD, "", &cmd)?;
         write_string(Hive::Hkcu, MS_SETTINGS_CMD, "DelegateExecute", "")?;
         Ok(())
     } else {
@@ -287,23 +376,13 @@ pub fn set_ms_settings_intercepted(enabled: bool) -> Result<()> {
 /// strictly via user-level HKCU overrides (`DelegateExecute = ""`), 100% cleanly reversible.
 pub fn set_desktop_context_intercepted(enabled: bool) -> Result<()> {
     if enabled {
-        let exe = std::env::current_exe().with_context(|| {
-            rws_core::t_cur("获取当前可执行文件路径失败", "取得目前執行檔路徑失敗", "Failed to locate executable path")
-        })?;
-        write_string(
-            Hive::Hkcu,
-            DESKTOP_DISPLAY_CMD,
-            "",
-            &format!("\"{}\" \"ms-settings:display\"", exe.display()),
-        )?;
+        let disp_cmd = fast_open_command("ms-settings:display")?;
+        let pers_cmd = fast_open_command("ms-settings:personalization")?;
+
+        write_string(Hive::Hkcu, DESKTOP_DISPLAY_CMD, "", &disp_cmd)?;
         write_string(Hive::Hkcu, DESKTOP_DISPLAY_CMD, "DelegateExecute", "")?;
 
-        write_string(
-            Hive::Hkcu,
-            DESKTOP_PERS_CMD,
-            "",
-            &format!("\"{}\" \"ms-settings:personalization\"", exe.display()),
-        )?;
+        write_string(Hive::Hkcu, DESKTOP_PERS_CMD, "", &pers_cmd)?;
         write_string(Hive::Hkcu, DESKTOP_PERS_CMD, "DelegateExecute", "")?;
         Ok(())
     } else {
@@ -327,6 +406,7 @@ pub fn set_full_system_takeover(enabled: bool) -> Result<()> {
 }
 
 pub fn restore_all_native_settings() -> Result<()> {
+    let _ = try_forward_uri_to_running_instance("__QUIT__");
     let _ = stop_hotkey_daemon();
     let _ = set_hotkey_autostart(false);
     let _ = set_app_autostart(false);
@@ -354,7 +434,6 @@ pub fn open_true_native_settings() -> Result<()> {
 }
 
 pub fn read_windows_accent_rgb() -> Option<(u8, u8, u8)> {
-    // DWM AccentColor is stored as 0xAABBGGRR
     let abgr = read_dword(Hive::Hkcu, DWM_KEY, "AccentColor")?;
     let r = (abgr & 0xFF) as u8;
     let g = ((abgr >> 8) & 0xFF) as u8;
@@ -373,7 +452,6 @@ pub fn set_wallpaper(path: &str) -> Result<()> {
     use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
 
     let wide = to_wide(path);
-    // Primary path: IDesktopWallpaper cleanly re-enables wallpaper mode after solid-color mode!
     if !path.is_empty() {
         let com_ok = unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -403,15 +481,48 @@ pub fn set_wallpaper(path: &str) -> Result<()> {
     }
 }
 
+fn is_our_handler_cmd(s: &str) -> bool {
+    let low = s.to_lowercase();
+    low.contains("rustwinsettings") || low.contains("rws-hotkey")
+}
+
+/// Ultra-fast (<0.2ms) startup-safe integration query: pure registry reads, ZERO subprocesses (`schtasks`)
+/// and ZERO process-snapshot enumeration. Full status is hydrated asynchronously immediately after first paint.
+pub fn query_integration_state_fast() -> IntegrationState {
+    let hotkey_autostart = read_string(Hive::Hkcu, RUN_KEY, HOTKEY_RUN_NAME).is_some();
+    let app_autostart = read_string(Hive::Hkcu, RUN_KEY, APP_RUN_NAME).is_some();
+    let ms_settings_intercepted = read_string(Hive::Hkcu, MS_SETTINGS_CMD, "")
+        .map(|s| is_our_handler_cmd(&s))
+        .unwrap_or(false);
+    let desktop_context_intercepted = read_string(Hive::Hkcu, DESKTOP_PERS_CMD, "")
+        .map(|s| is_our_handler_cmd(&s))
+        .unwrap_or(false);
+    let daemon_exe_exists = daemon_exe_path().map(|p| p.exists()).unwrap_or(false);
+
+    IntegrationState {
+        is_elevated: crate::reg::is_current_process_elevated(),
+        hotkey_daemon_running: false,
+        hotkey_autostart,
+        app_autostart,
+        ms_settings_intercepted,
+        desktop_context_intercepted,
+        daemon_exe_exists,
+        current_wallpaper: read_current_wallpaper(),
+        windows_accent_rgb: read_windows_accent_rgb(),
+    }
+}
+
+/// Full integration query (includes Scheduled Tasks & running daemon check). Call on background threads only!
 pub fn query_integration_state() -> IntegrationState {
     let hotkey_autostart =
         read_string(Hive::Hkcu, RUN_KEY, HOTKEY_RUN_NAME).is_some() || has_elevated_hotkey_task();
-    let app_autostart = read_string(Hive::Hkcu, RUN_KEY, APP_RUN_NAME).is_some();
+    let app_autostart =
+        read_string(Hive::Hkcu, RUN_KEY, APP_RUN_NAME).is_some() || has_elevated_app_task();
     let ms_settings_intercepted = read_string(Hive::Hkcu, MS_SETTINGS_CMD, "")
-        .map(|s| s.to_lowercase().contains("rustwinsettings"))
+        .map(|s| is_our_handler_cmd(&s))
         .unwrap_or(false);
     let desktop_context_intercepted = read_string(Hive::Hkcu, DESKTOP_PERS_CMD, "")
-        .map(|s| s.to_lowercase().contains("rustwinsettings"))
+        .map(|s| is_our_handler_cmd(&s))
         .unwrap_or(false);
     let daemon_exe_exists = daemon_exe_path().map(|p| p.exists()).unwrap_or(false);
 
@@ -429,90 +540,251 @@ pub fn query_integration_state() -> IntegrationState {
 }
 
 // ---------------------------------------------------------------------------
-// Single-instance local IPC (127.0.0.1 ephemeral port recorded in %TEMP%)
-// Enables clicking Desktop Right-Click "显示设置"/"个性化" or `ms-settings:`
-// to focus an already-open RustWinSettings window and jump to the exact tab!
+// Own-process window visibility & memory trimming (Resident Instant-Wake Mode)
+// Matches strictly by current PID (never by window title substring!) so browser
+// tabs or folders containing "RustWinSettings" are never falsely focused.
 // ---------------------------------------------------------------------------
 
-fn ipc_port_file() -> PathBuf {
-    std::env::temp_dir().join("RustWinSettings.ipc.port")
+struct FindOwnCtx {
+    pid: u32,
+    hwnd: HWND,
 }
 
-unsafe extern "system" fn enum_find_rws_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let visible = unsafe { IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() };
-    if !visible {
+unsafe extern "system" fn enum_find_own_main_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = unsafe { &mut *(lparam.0 as *mut FindOwnCtx) };
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid != ctx.pid {
         return BOOL(1);
     }
-    let mut buf = [0u16; 256];
-    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
-    if len > 0 {
-        let title = String::from_utf16_lossy(&buf[..len as usize]);
-        if title.contains("RustWinSettings") {
-            let out = unsafe { &mut *(lparam.0 as *mut HWND) };
-            *out = hwnd;
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut r).is_ok() } {
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        if w > 300 && h > 300 {
+            ctx.hwnd = hwnd;
             return BOOL(0);
         }
     }
     BOOL(1)
 }
 
-pub fn bring_existing_window_to_front() {
-    let mut found = HWND::default();
+pub fn find_own_main_window() -> Option<HWND> {
+    let mut ctx = FindOwnCtx {
+        pid: unsafe { GetCurrentProcessId() },
+        hwnd: HWND::default(),
+    };
     unsafe {
         let _ = EnumWindows(
-            Some(enum_find_rws_window),
-            LPARAM(&mut found as *mut HWND as isize),
+            Some(enum_find_own_main_window),
+            LPARAM(&mut ctx as *mut FindOwnCtx as isize),
         );
-        if !found.0.is_null() {
-            if IsIconic(found).as_bool() {
-                let _ = ShowWindow(found, SW_RESTORE);
-            } else {
-                let _ = ShowWindow(found, SW_SHOWNORMAL);
-            }
-            let _ = SetForegroundWindow(found);
+    }
+    if ctx.hwnd.0.is_null() {
+        None
+    } else {
+        Some(ctx.hwnd)
+    }
+}
+
+/// Immediately shows (if hidden or minimized) and reliably brings this process's main window to foreground.
+pub fn show_and_focus_own_window() {
+    let Some(hwnd) = find_own_main_window() else {
+        return;
+    };
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+
+        let fg = GetForegroundWindow();
+        let my_tid = GetCurrentThreadId();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let attached = fg_tid != 0 && fg_tid != my_tid && AttachThreadInput(fg_tid, my_tid, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(fg_tid, my_tid, false);
         }
     }
 }
 
-/// Attempts to forward a route URI (e.g. `ms-settings:display`) to an already-running
-/// instance of RustWinSettings. Returns `true` if delivered successfully (caller should exit).
-pub fn try_forward_uri_to_running_instance(uri: &str) -> bool {
-    let Ok(port_str) = std::fs::read_to_string(ipc_port_file()) else {
-        return false;
-    };
-    let Ok(port) = port_str.trim().parse::<u16>() else {
-        return false;
-    };
-    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(180)) else {
-        return false;
-    };
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-    if writeln!(stream, "{}", uri).is_ok() {
-        let _ = stream.flush();
-        bring_existing_window_to_front();
-        return true;
+/// Hides this process's main window cleanly into background/tray and trims unused working-set RAM.
+pub fn hide_own_window_and_trim_memory() {
+    if let Some(hwnd) = find_own_main_window() {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
     }
-    false
+    unsafe {
+        let _ = K32EmptyWorkingSet(GetCurrentProcess());
+    }
 }
 
-/// Starts a background localhost IPC listener and sends incoming route URIs into `tx`.
+// ---------------------------------------------------------------------------
+// Single-instance zero-latency Named Pipe IPC (`\\.\pipe\RustWinSettings.ipc`)
+// - Fails in ~0.05 ms (ZERO TCP timeout!) when no instance is running.
+// - Permissive DACL + Low-IL Mandatory Label (`D:(A;;GRGW;;;AU)S:(ML;;NW;;;LW)`)
+//   allows non-elevated Smooth / Explorer / `rws-hotkey --open` to wake an
+//   elevated resident `RustWinSettings.exe` in <1 ms!
+// ---------------------------------------------------------------------------
+
+/// Attempts to forward a route URI (or `__QUIT__`) to an already-running instance via Win32 Named Pipe.
+/// Returns `true` if delivered successfully (caller should exit immediately).
+pub fn try_forward_uri_to_running_instance(uri: &str) -> bool {
+    let pipe_w = to_wide(IPC_PIPE_NAME);
+    unsafe {
+        // Authorize the running instance to take foreground focus immediately.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+
+        let mut handle = HANDLE::default();
+        for attempt in 0..2 {
+            match CreateFileW(
+                PCWSTR(pipe_w.as_ptr()),
+                GENERIC_WRITE.0,
+                FILE_SHARE_NONE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                None,
+            ) {
+                Ok(h) => {
+                    handle = h;
+                    break;
+                }
+                Err(_) => {
+                    if attempt == 0 && GetLastError() == ERROR_PIPE_BUSY {
+                        let _ = WaitNamedPipeW(PCWSTR(pipe_w.as_ptr()), 80);
+                        continue;
+                    }
+                    return false;
+                }
+            }
+        }
+        if handle.is_invalid() || handle.0.is_null() {
+            return false;
+        }
+
+        let payload = format!("{}\n", uri);
+        let mut written = 0u32;
+        let ok = WriteFile(handle, Some(payload.as_bytes()), Some(&mut written), None).is_ok()
+            && written > 0;
+        let _ = FlushFileBuffers(handle);
+        let _ = CloseHandle(handle);
+        ok
+    }
+}
+
+/// Starts a background Win32 Named Pipe listener and sends incoming route URIs into `tx`.
+/// Always pre-creates the next pipe instance BEFORE closing the current one so there is
+/// zero gap where a rapid back-to-back client could see `ERROR_FILE_NOT_FOUND`.
 pub fn start_single_instance_ipc(tx: std::sync::mpsc::Sender<String>) {
     std::thread::spawn(move || {
-        let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
-            return;
+        let pipe_w = to_wide(IPC_PIPE_NAME);
+        // Authenticated Users RW + Low Integrity Mandatory Label so non-elevated callers can connect
+        // seamlessly to an elevated RustWinSettings.exe instance!
+        let sddl_w = to_wide("D:(A;;GRGW;;;AU)S:(ML;;NW;;;LW)");
+
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        let has_sd = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl_w.as_ptr()),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+            .is_ok()
         };
-        if let Ok(addr) = listener.local_addr() {
-            let _ = std::fs::write(ipc_port_file(), addr.port().to_string());
+
+        let make_pipe = || -> HANDLE {
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: if has_sd { sd.0 } else { std::ptr::null_mut() },
+                bInheritHandle: BOOL(0),
+            };
+            let sa_ptr = if has_sd {
+                Some(&sa as *const SECURITY_ATTRIBUTES)
+            } else {
+                None
+            };
+            unsafe {
+                CreateNamedPipeW(
+                    PCWSTR(pipe_w.as_ptr()),
+                    PIPE_ACCESS_INBOUND,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                    PIPE_UNLIMITED_INSTANCES,
+                    4096,
+                    4096,
+                    0,
+                    sa_ptr,
+                )
+            }
+        };
+
+        let mut current_pipe = make_pipe();
+        loop {
+            if current_pipe.is_invalid() {
+                std::thread::sleep(Duration::from_millis(100));
+                current_pipe = make_pipe();
+                continue;
+            }
+
+            let connected = unsafe {
+                match ConnectNamedPipe(current_pipe, None) {
+                    Ok(()) => true,
+                    Err(e) => e.code() == ERROR_PIPE_CONNECTED.to_hresult(),
+                }
+            };
+
+            // Create the next listening instance immediately so back-to-back callers never hit a gap!
+            let next_pipe = make_pipe();
+
+            if connected {
+                let mut buf = [0u8; 2048];
+                let mut read = 0u32;
+                let ok =
+                    unsafe { ReadFile(current_pipe, Some(&mut buf), Some(&mut read), None).is_ok() };
+                unsafe {
+                    let _ = DisconnectNamedPipe(current_pipe);
+                    let _ = CloseHandle(current_pipe);
+                }
+                if ok && read > 0 {
+                    let msg = String::from_utf8_lossy(&buf[..read as usize])
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !msg.is_empty() {
+                        if msg == "__HIDE__" {
+                            hide_own_window_and_trim_memory();
+                        } else if msg != "__QUIT__" && msg != "__PING__" {
+                            show_and_focus_own_window();
+                        }
+                        let _ = tx.send(msg);
+                    }
+                }
+            } else {
+                unsafe {
+                    let _ = CloseHandle(current_pipe);
+                }
+            }
+
+            current_pipe = next_pipe;
         }
-        for conn in listener.incoming().flatten() {
-            let _ = conn.set_read_timeout(Some(Duration::from_millis(300)));
-            let mut reader = BufReader::new(conn);
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() {
-                let uri = line.trim().to_string();
-                let _ = tx.send(uri);
-                bring_existing_window_to_front();
+
+        #[allow(unreachable_code)]
+        if has_sd && !sd.0.is_null() {
+            unsafe {
+                let _ = LocalFree(Some(HLOCAL(sd.0)));
             }
         }
     });

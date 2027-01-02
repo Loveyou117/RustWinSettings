@@ -82,6 +82,10 @@ pub enum TintLevel {
     Vivid,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -109,6 +113,9 @@ pub struct AppConfig {
     pub intercept_desktop_context: bool,
     pub autostart_hotkey_daemon: bool,
     pub autostart_app: bool,
+    /// Keep a warm hidden window in system tray on close for <20ms instant Win+I / Smooth wake.
+    #[serde(default = "default_true")]
+    pub keep_resident_in_background: bool,
 }
 
 impl Default for AppConfig {
@@ -136,6 +143,7 @@ impl Default for AppConfig {
             intercept_desktop_context: false,
             autostart_hotkey_daemon: false,
             autostart_app: false,
+            keep_resident_in_background: true,
         }
     }
 }

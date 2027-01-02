@@ -19,6 +19,7 @@ pub mod reg;
 pub mod security_update_full;
 pub mod system;
 pub mod system_full;
+pub mod tray;
 pub mod user_media_full;
 pub mod wifi;
 

@@ -23,6 +23,12 @@ use rws_win_api::{integration, personalization, query_windows_capabilities};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
+    // Graceful quit entrypoint (used by uninstaller / scripts to close a resident tray instance cleanly).
+    if args.iter().any(|a| a.eq_ignore_ascii_case("--quit")) {
+        let _ = integration::try_forward_uri_to_running_instance("__QUIT__");
+        return;
+    }
+
     // Uninstaller / user recovery entrypoint: restores all stock Windows settings hooks cleanly.
     if args.iter().any(|a| a.eq_ignore_ascii_case("--restore-settings")) {
         let _ = integration::restore_all_native_settings();
@@ -96,12 +102,22 @@ fn main() {
         .iter()
         .any(|a| a.eq_ignore_ascii_case("--onboarding") || a.eq_ignore_ascii_case("--onboarding-step2"));
     let force_whats_new = args.iter().any(|a| a.eq_ignore_ascii_case("--whats-new"));
+    let start_in_background = args
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case("--background") || a.eq_ignore_ascii_case("--minimized"));
 
-    // Single-instance IPC: if RustWinSettings is already running, forward the URI and focus it!
+    // Single-instance zero-latency Named Pipe IPC: if RustWinSettings is already running,
+    // wake it & forward the URI in <1 ms (unless we were explicitly asked to start hidden in background).
     if !force_onboarding && !force_whats_new {
-        let forward_uri = raw_uri.as_deref().unwrap_or("ms-settings:home");
-        if integration::try_forward_uri_to_running_instance(forward_uri) {
-            return;
+        if start_in_background {
+            if integration::try_forward_uri_to_running_instance("__PING__") {
+                return;
+            }
+        } else {
+            let forward_uri = raw_uri.as_deref().unwrap_or("ms-settings:home");
+            if integration::try_forward_uri_to_running_instance(forward_uri) {
+                return;
+            }
         }
     }
 
@@ -156,15 +172,18 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(900.0), px(620.0))),
                 window_background: theme_engine::window_backdrop_for(applied_material),
+                show: !start_in_background,
+                focus: !start_in_background,
                 ..TitleBar::window_options()
             };
 
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
+                let entity = cx.new(|cx| {
                     SettingsApp::new(
                         initial_route,
                         force_onboarding,
                         force_whats_new,
+                        start_in_background,
                         cfg,
                         caps,
                         applied_dark,
@@ -172,7 +191,24 @@ fn main() {
                         window,
                         cx,
                     )
-                })
+                });
+                let entity_for_close = entity.clone();
+                window.on_window_should_close(cx, move |_window, cx| {
+                    if app::is_force_quit_requested() {
+                        rws_win_api::tray::stop_tray_icon();
+                        return true;
+                    }
+                    let keep_resident =
+                        entity_for_close.read(cx).config.keep_resident_in_background;
+                    if keep_resident {
+                        integration::hide_own_window_and_trim_memory();
+                        false
+                    } else {
+                        rws_win_api::tray::stop_tray_icon();
+                        true
+                    }
+                });
+                entity
             })
             .detach_and_log_err(cx);
         });

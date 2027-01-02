@@ -51,10 +51,22 @@ use rws_win_api::{
     accounts_time, advanced,
     apps, audio_ext, devices, devices_ext, display_ext, integration, native_pages, net_dev_full,
     network, network_ext, pers_apps_full, personalization, power_ext, privacy_update,
-    security_update_full, system, system_full, user_media_full, wifi,
+    security_update_full, system, system_full, tray, user_media_full, wifi,
 };
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+
+static FORCE_QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_force_quit_requested() -> bool {
+    FORCE_QUIT_REQUESTED.load(Ordering::SeqCst)
+}
+
+pub fn request_force_quit() {
+    FORCE_QUIT_REQUESTED.store(true, Ordering::SeqCst);
+    tray::stop_tray_icon();
+}
 
 gpui_kit::actions!(
     rws,
@@ -520,6 +532,7 @@ pub struct SettingsApp {
 
     pub status_message: Option<(String, bool)>,
     pub toast_epoch: u64,
+    pub ipc_tx: mpsc::Sender<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -529,6 +542,7 @@ impl SettingsApp {
         initial_route: SettingsRoute,
         force_onboarding: bool,
         force_whats_new: bool,
+        start_in_background: bool,
         config: AppConfig,
         win_caps: WindowsCapabilities,
         applied_dark: bool,
@@ -571,11 +585,11 @@ impl SettingsApp {
         let lockscreen_image = native_pages::read_lockscreen_image();
         let touchpad = devices_ext::query_touchpad_settings();
         let activation = power_ext::query_activation_summary();
-        let integration_st = integration::query_integration_state();
+        let integration_st = integration::query_integration_state_fast();
         let mouse = devices::query_mouse_settings();
         let default_assocs = native_pages::query_default_associations();
         let managed_default_assocs = pers_apps_full::query_managed_default_assocs();
-        let smooth_st = smooth::inspect_smooth();
+        let smooth_st = smooth::default_smooth_status();
         let sound_extras = SoundExtrasState {
             input_volume_percent: 80,
             input_muted: false,
@@ -587,7 +601,7 @@ impl SettingsApp {
         let default_save_drive = system_full::query_default_save_drive();
         let notif_share = system_full::query_notif_and_share();
         let pers_extras = pers_apps_full::query_personalization_extras();
-        let signin_options = user_media_full::query_signin_options();
+        let signin_options = user_media_full::query_signin_options_fast();
         let time_lang_extras = user_media_full::query_time_lang_extras();
         let gaming_extras = user_media_full::query_gaming_extras();
         let (cur_scheme_init, is_custom_cur, cur_schemes_init) =
@@ -1036,7 +1050,7 @@ impl SettingsApp {
 
         // Background async hydration immediately after first paint
         cx.spawn_in(window, async move |this, cx| {
-            let (displays, modes, disp_adv, disp_topo, audio, outs, ins, sessions, power, timeouts, drives, net, startups, argus_s, arke_s) = cx
+            let (displays, modes, disp_adv, disp_topo, audio, outs, ins, sessions, power, timeouts, drives, net, startups, argus_s, arke_s, smooth_s, intg_s) = cx
                 .background_executor()
                 .spawn(async {
                     let disps = system::query_displays();
@@ -1065,6 +1079,8 @@ impl SettingsApp {
                         apps::query_startup_items(),
                         argus::inspect_argus_fast(),
                         arke::inspect_arke_fast(),
+                        smooth::inspect_smooth(),
+                        integration::query_integration_state(),
                     )
                 })
                 .await;
@@ -1089,6 +1105,8 @@ impl SettingsApp {
                 this.startup_items = startups;
                 this.argus = argus_s;
                 this.arke = arke_s;
+                this.smooth = smooth_s;
+                this.integration = intg_s;
                 this.volume_slider.update(cx, |s, cx| s.set_value(vol, window, cx));
                 if !proxy_srv.is_empty() {
                     this.proxy_input.update(cx, |i, cx| i.set_value(proxy_srv, window, cx));
@@ -1230,6 +1248,8 @@ impl SettingsApp {
         } else {
             0
         };
+
+        let (ipc_tx, ipc_rx) = mpsc::channel::<String>();
 
         let mut app = Self {
             config,
@@ -1532,6 +1552,7 @@ impl SettingsApp {
             smooth: smooth_st,
             status_message: None,
             toast_epoch: 0,
+            ipc_tx: ipc_tx.clone(),
             _subscriptions: subs,
         };
 
@@ -1547,22 +1568,62 @@ impl SettingsApp {
             .detach();
         }
 
-        // Single-instance IPC listener: receives URIs from Desktop right-click / ms-settings: / Win+I
-        let (ipc_tx, ipc_rx) = mpsc::channel::<String>();
-        integration::start_single_instance_ipc(ipc_tx);
+        // Single-instance zero-latency Named Pipe listener + optional resident System Tray icon
+        integration::start_single_instance_ipc(ipc_tx.clone());
+        if app.config.keep_resident_in_background || start_in_background {
+            tray::start_tray_icon(ipc_tx);
+        }
+        if start_in_background {
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_millis(450)).await;
+                integration::hide_own_window_and_trim_memory();
+            })
+            .detach();
+        }
+
+        // Event-driven zero-latency IPC consumer: blocks on background thread (0ms poll delay, 0% idle CPU!)
+        let shared_rx = Arc::new(Mutex::new(ipc_rx));
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(120)).await;
-                let mut latest: Option<String> = None;
-                while let Ok(u) = ipc_rx.try_recv() {
-                    latest = Some(u);
+                let rx_c = shared_rx.clone();
+                let next = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let guard = rx_c.lock().ok()?;
+                        guard.recv().ok()
+                    })
+                    .await;
+                let Some(uri) = next else {
+                    break;
+                };
+                if uri == "__PING__" || uri == "__HIDE__" {
+                    continue;
                 }
-                if let Some(uri) = latest {
-                    let route = route_ms_settings_full(&uri);
+                if uri == "__QUIT__" {
                     let _ = this.update(cx, |this, cx| {
-                        this.apply_route(route, cx);
+                        this.quit_application(cx);
                     });
+                    break;
                 }
+                let _ = this.update(cx, |this, cx| {
+                    if uri == "__SHOW__" {
+                        integration::show_and_focus_own_window();
+                        cx.notify();
+                    } else if uri == "__APP_SETTINGS__" {
+                        this.apply_route(
+                            SettingsRoute {
+                                page: NavPage::AppSettings,
+                                sub_tab: None,
+                            },
+                            cx,
+                        );
+                        integration::show_and_focus_own_window();
+                    } else {
+                        let route = route_ms_settings_full(&uri);
+                        this.apply_route(route, cx);
+                        integration::show_and_focus_own_window();
+                    }
+                });
             }
         })
         .detach();
@@ -1608,6 +1669,11 @@ impl SettingsApp {
 
     pub fn lang(&self) -> ResolvedLang {
         ResolvedLang::from_pref(self.config.language)
+    }
+
+    pub fn quit_application(&mut self, cx: &mut Context<Self>) {
+        request_force_quit();
+        cx.quit();
     }
 
     pub fn apply_route(&mut self, route: SettingsRoute, cx: &mut Context<Self>) {
@@ -4087,6 +4153,7 @@ impl SettingsApp {
                 let l = this.lang();
                 match res {
                     Ok(()) => {
+                        request_force_quit();
                         this.update_status = UpdateStatus::Downloading {
                             label: tr(
                                 l,

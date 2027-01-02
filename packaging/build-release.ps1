@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.1.5",
+    [string]$Version = "0.1.6",
     [switch]$SkipCargoBuild
 )
 
@@ -22,7 +22,7 @@ if ($fxc) {
 $env:Path = ($extraPaths -join ";") + ";" + $env:Path
 
 # Stop running processes to prevent file locks
-Get-Process RustWinSettings, rws-hotkey -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process RustWinSettings, rws-hotkey -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
 if (-not $SkipCargoBuild) {
     Write-Host "=== [1/5] Building RustWinSettings v$Version (release) ===" -ForegroundColor Cyan

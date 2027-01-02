@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 license = "MIT"
 
@@ -58,7 +58,10 @@ windows = { version = "0.61", features = [
     "Win32_Devices_Bluetooth",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Globalization",
     "Win32_System_WinRT",
     "UI_ApplicationSettings",

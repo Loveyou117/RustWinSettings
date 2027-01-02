@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "0.1.5"
+  #define MyAppVersion "0.1.6"
 #endif
 #ifndef MyAppOutputDir
   #define MyAppOutputDir "..\dist\v" + MyAppVersion
@@ -91,4 +91,4 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--init-install --lang={language}
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-settings"; Flags: runhidden; RunOnceId: "RestoreDefaultSettings"
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-settings"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreDefaultSettings"

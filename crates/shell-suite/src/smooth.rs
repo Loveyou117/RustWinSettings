@@ -102,6 +102,45 @@ fn get_f(doc: &DocumentMut, sec: &str, key: &str, def: f64) -> f64 {
         .unwrap_or(def)
 }
 
+/// Instant placeholder for zero-block cold start; full Smooth inspection runs asynchronously right after first paint.
+pub fn default_smooth_status() -> SmoothStatus {
+    SmoothStatus {
+        installed: false,
+        exe_path: smooth_exe_path(),
+        config_path: smooth_config_path(),
+        process: Default::default(),
+        config: SmoothConfig {
+            replace_taskbar: true,
+            win_key: true,
+            alt_tab: true,
+            media_keys: true,
+            clips_key: true,
+            search_key: true,
+            clock: "h24".into(),
+            updates: true,
+            theme: "auto".into(),
+            glass: "solid".into(),
+            tint: 0.3,
+            style: "springy".into(),
+            speed: "normal".into(),
+            accent: "windows".into(),
+            edge: "bottom".into(),
+            hide: "never".into(),
+            magnify: true,
+            hop: true,
+            floating_panels: false,
+            all_screens: true,
+            reserve_space: true,
+            icon_size: 26.0,
+            do_not_disturb: false,
+            games_step_aside: true,
+            tool_task_manager: String::new(),
+            tool_file_manager: String::new(),
+            tool_settings: String::new(),
+        },
+    }
+}
+
 pub fn inspect_smooth() -> SmoothStatus {
     let exe_path = smooth_exe_path();
     let config_path = smooth_config_path();

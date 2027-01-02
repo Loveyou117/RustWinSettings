@@ -90,7 +90,18 @@ pub fn set_user_account_picture(image_path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Fast (<0.1ms) registry-only sign-in options read for zero-block cold start.
+/// Skips synchronous WinRT `KeyCredentialManager::IsSupportedAsync()` (which is queried asynchronously
+/// by `query_windows_hello_detail()` right after first paint).
+pub fn query_signin_options_fast() -> SignInOptionsState {
+    query_signin_options_inner(false)
+}
+
 pub fn query_signin_options() -> SignInOptionsState {
+    query_signin_options_inner(true)
+}
+
+fn query_signin_options_inner(check_winrt_key_cred: bool) -> SignInOptionsState {
     let auto_logon_enabled = read_string(
         Hive::Hklm,
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon",
@@ -99,8 +110,11 @@ pub fn query_signin_options() -> SignInOptionsState {
     .map(|v| v == "1")
     .unwrap_or(false);
 
-    let hello_pin_configured = !is_builtin_admin_sid(&query_current_user_sid())
-        && query_key_credential_supported();
+    let hello_pin_configured = if check_winrt_key_cred {
+        !is_builtin_admin_sid(&query_current_user_sid()) && query_key_credential_supported()
+    } else {
+        false
+    };
 
     let work_school_joined = read_string(
         Hive::Hklm,

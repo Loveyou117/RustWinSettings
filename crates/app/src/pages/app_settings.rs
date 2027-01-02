@@ -442,9 +442,56 @@ fn render_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
         .child(
             card(cx)
                 .child(switch_row(
+                    "as-resident-tray",
+                    tr(
+                        lang,
+                        "后台极速唤醒（关闭窗口时隐藏到系统托盘）",
+                        "背景極速喚醒（關閉視窗時隱藏至系統匣）",
+                        "Instant Wake (Keep Resident in System Tray)",
+                    ),
+                    tr(
+                        lang,
+                        "关闭窗口时自动释放多余内存并常驻后台，使 Win + I 与 Smooth / 右键入口实现 <20ms 秒开（可从托盘右键彻底退出）",
+                        "關閉視窗時自動釋放多餘記憶體並常駐背景，讓 Win + I 與 Smooth / 右鍵入口實現 <20ms 秒開（可從系統匣右鍵徹底結束）",
+                        "Trim unused RAM and stay warm in system tray on close so Win + I & Smooth wake in <20ms (quit anytime from tray)",
+                    ),
+                    app.config.keep_resident_in_background,
+                    false,
+                    cx,
+                    cx.listener(|this, checked: &bool, _, cx| {
+                        let v = *checked;
+                        this.config.keep_resident_in_background = v;
+                        this.save_config_async(cx);
+                        if v {
+                            rws_win_api::tray::start_tray_icon(this.ipc_tx.clone());
+                        } else {
+                            rws_win_api::tray::stop_tray_icon();
+                        }
+                        let l = this.lang();
+                        this.toast_ok(
+                            if v {
+                                tr(
+                                    l,
+                                    "已开启后台极速唤醒：关闭窗口将隐藏到托盘，下次 Win + I 秒开",
+                                    "已開啟背景極速喚醒：關閉視窗將隱藏至系統匣，下次 Win + I 秒開",
+                                    "Instant wake enabled: closing hides to tray for instant Win + I wake",
+                                )
+                            } else {
+                                tr(
+                                    l,
+                                    "已关闭后台驻留：点击关闭按钮将直接退出程序",
+                                    "已關閉背景常駐：點擊關閉按鈕將直接結束程式",
+                                    "Resident mode disabled: closing will fully exit the app",
+                                )
+                            },
+                            cx,
+                        );
+                    }),
+                ))
+                .child(switch_row(
                     "as-app-autostart",
-                    tr(lang, "开机自动启动本软件", "開機自動啟動本軟體", "Launch at Windows Startup"),
-                    tr(lang, "登录 Windows 时自动运行 RustWinSettings", "登入 Windows 時自動執行 RustWinSettings", "Automatically start RustWinSettings when signing in"),
+                    tr(lang, "开机静默预热启动本软件", "開機靜默預熱啟動本軟體", "Pre-warm in Background at Startup"),
+                    tr(lang, "登录 Windows 时静默常驻后台托盘，开机后首次按 Win + I 即可秒出", "登入 Windows 時靜默常駐背景系統匣，開機後首次按 Win + I 即可秒開", "Silently pre-warm in system tray at login so even the first Win + I opens instantly"),
                     intg.app_autostart,
                     false,
                     cx,
@@ -693,7 +740,7 @@ fn render_integration(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> Div {
                                         ) {
                                             this.toast_err(format!("{}", e), cx);
                                         } else {
-                                            cx.quit();
+                                            this.quit_application(cx);
                                         }
                                     }
                                 }),
