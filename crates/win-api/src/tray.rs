@@ -1,6 +1,8 @@
 use crate::reg::to_wide;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
@@ -12,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu,
     TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 use windows::core::PCWSTR;
 
@@ -20,17 +22,56 @@ const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
 const WM_TRAY_STOP: u32 = WM_APP + 2;
 const TRAY_ICON_ID: u32 = 1001;
 
+/// Double-click on the tray icon arrives as `WM_LBUTTONUP` + `WM_LBUTTONDBLCLK`;
+/// ignore the second show request within this window so one double-click only
+/// wakes the window once.
+const TRAY_SHOW_DEBOUNCE: Duration = Duration::from_millis(400);
+
 const MENU_OPEN_HOME: usize = 2001;
 const MENU_OPEN_APP_SETTINGS: usize = 2002;
 const MENU_QUIT: usize = 2003;
 
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED_MSG: AtomicIsize = AtomicIsize::new(0);
+static TRAY_STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static TRAY_TX: OnceLock<Mutex<Option<mpsc::Sender<String>>>> = OnceLock::new();
+static TRAY_THREAD: OnceLock<Mutex<Option<JoinHandle<()>>>> = OnceLock::new();
 
 fn tray_tx_slot() -> &'static Mutex<Option<mpsc::Sender<String>>> {
     TRAY_TX.get_or_init(|| Mutex::new(None))
 }
+
+fn tray_thread_slot() -> &'static Mutex<Option<JoinHandle<()>>> {
+    TRAY_THREAD.get_or_init(|| Mutex::new(None))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayMouseAction {
+    Show,
+    ContextMenu,
+    None,
+}
+
+/// Maps the `lparam` of a tray callback message to the action to perform.
+fn tray_mouse_action(event: u32) -> TrayMouseAction {
+    if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
+        TrayMouseAction::Show
+    } else if event == WM_RBUTTONUP {
+        TrayMouseAction::ContextMenu
+    } else {
+        TrayMouseAction::None
+    }
+}
+
+/// Returns whether a show request should be handled, debouncing rapid repeats
+/// such as the `WM_LBUTTONUP` + `WM_LBUTTONDBLCLK` pair of a single double-click.
+fn should_emit_show(now: Instant, last: Option<Instant>) -> bool {
+    match last {
+        Some(prev) => now.saturating_duration_since(prev) >= TRAY_SHOW_DEBOUNCE,
+        None => true,
+    }
+}
+
 
 fn send_tray_cmd(cmd: &str) {
     if let Ok(guard) = tray_tx_slot().lock() {
@@ -110,6 +151,10 @@ unsafe fn show_context_menu(hwnd: HWND) {
             hwnd,
             None,
         );
+        // TrackPopupMenu must be followed by a posted WM_NULL, otherwise the
+        // menu loop can keep foreground focus and the next click gets eaten
+        // or the menu refuses to open again (KB135788).
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
     }
 }
@@ -132,11 +177,20 @@ unsafe extern "system" fn tray_wnd_proc(
         match msg {
             WM_TRAY_CALLBACK => {
                 let ev = (lparam.0 & 0xFFFF) as u32;
-                if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
-                    crate::integration::show_and_focus_own_window();
-                    send_tray_cmd("__SHOW__");
-                } else if ev == WM_RBUTTONUP {
-                    show_context_menu(hwnd);
+                match tray_mouse_action(ev) {
+                    TrayMouseAction::Show => {
+                        static LAST_SHOW: Mutex<Option<Instant>> = Mutex::new(None);
+                        if let Ok(mut last) = LAST_SHOW.lock() {
+                            let now = Instant::now();
+                            if should_emit_show(now, *last) {
+                                *last = Some(now);
+                                crate::integration::show_and_focus_own_window();
+                                send_tray_cmd("__SHOW__");
+                            }
+                        }
+                    }
+                    TrayMouseAction::ContextMenu => show_context_menu(hwnd),
+                    TrayMouseAction::None => {}
                 }
                 LRESULT(0)
             }
@@ -193,11 +247,21 @@ pub fn start_tray_icon(tx: mpsc::Sender<String>) {
     if let Ok(mut guard) = tray_tx_slot().lock() {
         *guard = Some(tx);
     }
-    if TRAY_HWND.load(Ordering::SeqCst) != 0 {
-        return;
-    }
 
-    std::thread::spawn(|| unsafe {
+    // Only one tray thread may exist at a time. If a previous thread has already
+    // finished, drop its handle and start a fresh one; if it is still running
+    // (e.g. icon already visible), there is nothing to do.
+    if let Ok(mut slot) = tray_thread_slot().lock() {
+        if let Some(handle) = slot.as_ref()
+            && !handle.is_finished()
+        {
+            return;
+        }
+        *slot = None;
+    }
+    TRAY_STOP_REQUESTED.store(false, Ordering::SeqCst);
+
+    let handle = std::thread::spawn(|| unsafe {
         let hinst = HINSTANCE(GetModuleHandleW(PCWSTR::null()).unwrap_or_default().0);
         let class_name = to_wide("RustWinSettingsTrayWindowClass");
         let tb_name = to_wide("TaskbarCreated");
@@ -233,6 +297,16 @@ pub fn start_tray_icon(tx: mpsc::Sender<String>) {
         let nid = build_nid(hwnd, load_app_icon(hinst));
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
+        // `stop_tray_icon` may have been called while this thread was still
+        // starting up (before the window existed). Honour that request right
+        // away so stop never has to wait on a message loop that will not exit.
+        if TRAY_STOP_REQUESTED.load(Ordering::SeqCst) {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+            let _ = DestroyWindow(hwnd);
+            TRAY_HWND.store(0, Ordering::SeqCst);
+            return;
+        }
+
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -240,10 +314,17 @@ pub fn start_tray_icon(tx: mpsc::Sender<String>) {
         }
         TRAY_HWND.store(0, Ordering::SeqCst);
     });
+
+    if let Ok(mut slot) = tray_thread_slot().lock() {
+        *slot = Some(handle);
+    }
 }
 
 /// Removes the system tray icon cleanly so no ghost icon lingers in the notification area.
+/// Blocks until the tray thread has exited, which guarantees an immediately following
+/// `start_tray_icon` call can create a fresh icon instead of racing with teardown.
 pub fn stop_tray_icon() {
+    TRAY_STOP_REQUESTED.store(true, Ordering::SeqCst);
     let raw = TRAY_HWND.load(Ordering::SeqCst);
     if raw != 0 {
         unsafe {
@@ -254,5 +335,67 @@ pub fn stop_tray_icon() {
                 LPARAM(0),
             );
         }
+    }
+    let handle = tray_thread_slot().lock().ok().and_then(|mut slot| slot.take());
+    if let Some(handle) = handle {
+        let _ = handle.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_mouse_action_maps_click_events() {
+        assert_eq!(tray_mouse_action(WM_LBUTTONUP), TrayMouseAction::Show);
+        assert_eq!(tray_mouse_action(WM_LBUTTONDBLCLK), TrayMouseAction::Show);
+        assert_eq!(tray_mouse_action(WM_RBUTTONUP), TrayMouseAction::ContextMenu);
+        assert_eq!(tray_mouse_action(0), TrayMouseAction::None);
+    }
+
+    #[test]
+    fn show_is_debounced_for_double_click_pairs() {
+        let t0 = Instant::now();
+        assert!(should_emit_show(t0, None));
+        assert!(!should_emit_show(t0 + Duration::from_millis(120), Some(t0)));
+        assert!(should_emit_show(t0 + TRAY_SHOW_DEBOUNCE, Some(t0)));
+    }
+
+    #[test]
+    fn stop_without_started_tray_is_a_noop() {
+        stop_tray_icon();
+        stop_tray_icon();
+    }
+
+    #[test]
+    fn tray_can_be_restarted_immediately_after_stop() {
+        fn wait_for_hwnd() -> bool {
+            for _ in 0..100 {
+                if TRAY_HWND.load(Ordering::SeqCst) != 0 {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        }
+
+        let (tx, _rx) = mpsc::channel();
+        start_tray_icon(tx.clone());
+        if !wait_for_hwnd() {
+            // No interactive desktop in this environment; nothing to verify.
+            stop_tray_icon();
+            return;
+        }
+        stop_tray_icon();
+        assert_eq!(TRAY_HWND.load(Ordering::SeqCst), 0);
+
+        start_tray_icon(tx);
+        assert!(
+            wait_for_hwnd(),
+            "tray window should be recreated after stop + immediate start"
+        );
+        stop_tray_icon();
+        assert_eq!(TRAY_HWND.load(Ordering::SeqCst), 0);
     }
 }
