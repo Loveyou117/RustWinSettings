@@ -17,60 +17,54 @@ pub struct ChangelogEntry {
 pub const CURRENT_CHANGELOG: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
     date: "2027-01-02",
-    title: "v0.1.6 极速瞬开重构：Win+I 10ms / Smooth 22ms 秒出与 5.5MB 托盘驻留",
+    title: "v0.1.7 系统托盘交互加固与生命周期稳定性修复",
     features: &[
-        "新增「后台极速唤醒（关闭窗口时隐藏到系统托盘）」模式与原生 Win32 系统托盘图标（感谢 @stacer 反馈 Issue #10）：关闭窗口时自动调用 K32EmptyWorkingSet 将内存压缩至约 5.5 MB 且 0% 空闲 CPU，Win + I 实测均值 10.8 ms 瞬开，可在「软件设置 → 启动与接管」随时开关或从托盘右键彻底退出",
-        "支持 --background 开机静默预热启动（登录 Windows 后静默进入托盘不弹窗）与 --quit 优雅退出指令，且已在安装包任务页（默认勾选）与首次引导「接管与联动」中全面接入开机默认预热，开机后首次按 Win + I 即可秒出",
-        "新增轻量级非提权协议中继 rws-hotkey.exe --open：Smooth 任务栏、资源管理器与桌面右键触发 ms-settings: 时直接经由跨权限 Named Pipe 唤醒并精准切页，绕过 Windows AppInfo 提权代理，实测均值仅 22.4 ms",
+        "系统托盘模块新增鼠标事件归类、双击防抖与「停止后立即重启托盘」完整单元测试覆盖（感谢社区贡献者 @kindragos 提交 PR #12 / Closes #11）",
     ],
     optimizations: &[
-        "单实例唤醒 IPC 从本地 TCP 端口文件全面重构为 Win32 Named Pipe（双句柄零间隙服务 + 跨权限安全描述符 D:(A;;GRGW;;;AU)S:(ML;;NW;;;LW)），彻底消除残留端口文件导致的 220–450 ms 连接超时空等",
-        "主程序内 IPC 路由接收由 120 ms 定时轮询改为事件驱动零延迟阻塞消费，路由响应延迟降至 <0.5 ms 且消除后台空闲定时唤醒",
-        "彻底移除首帧渲染前的主线程同步阻塞（schtasks /Query 子进程、普通用户账号下的 WinRT KeyCredentialManager::IsSupportedAsync() 与 Smooth 全进程快照扫描），全部移至首帧后后台异步水合；rws-hotkey 冷启动优先使用 CreateProcessW 直启",
+        "重构系统托盘后台线程生命周期管理：stop_tray_icon() 同步等待托盘消息循环安全退出并加入启动竞态保护，确保快速反复切换「后台极速唤醒」时托盘图标始终可靠重建",
+        "为托盘左键唤醒增加 400ms 防抖机制，并将鼠标回调映射抽离为纯函数，显著提升系统托盘交互手感与可维护性",
     ],
     fixes: &[
-        "修复 Win + I、Smooth 或桌面右键进入设置页存在 0.5s–1s 延迟的问题（Closes #10）",
-        "修复按窗口标题包含 \"RustWinSettings\" 匹配已有窗口时，会误将打开本仓库的浏览器标签页或同名文件夹当作设置主窗口激活的问题（改为严格按进程 PID / 镜像名 rustwinsettings.exe 匹配）",
+        "修复托盘右键菜单关闭后偶发残留前台焦点、导致下次点击被吞掉或无法再次弹出菜单的问题（按微软 KB135788 在 TrackPopupMenu 返回后补发 WM_NULL，PR #12）",
+        "修复在「软件设置 → 启动与接管」中快速关闭再开启「后台极速唤醒」时，因旧托盘线程异步销毁导致托盘图标丢失的问题（PR #12）",
+        "修复双击系统托盘图标时 WM_LBUTTONUP 与 WM_LBUTTONDBLCLK 连续触发两次窗口唤醒的问题（PR #12）",
     ],
 };
 
 pub const CURRENT_CHANGELOG_TW: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
     date: "2027-01-02",
-    title: "v0.1.6 極速瞬開重構：Win+I 10ms / Smooth 22ms 秒開與 5.5MB 系統匣駐留",
+    title: "v0.1.7 系統匣互動加固與生命週期穩定性修復",
     features: &[
-        "新增「背景極速喚醒（關閉視窗時隱藏至系統匣）」模式與原生 Win32 系統匣圖示（感謝 @stacer 回報 Issue #10）：關閉視窗時自動透過 K32EmptyWorkingSet 將記憶體壓縮至約 5.5 MB 且 0% 閒置 CPU，Win + I 實測均值 10.8 ms 瞬開，可於「軟體設定 → 啟動與接管」隨時切換或從系統匣右鍵徹底結束",
-        "支援 --background 開機靜默預熱啟動與 --quit 優雅結束指令，並已於安裝程式任務頁（預設勾選）與首次引導「接管與聯動」全面接入開機預設預熱，登入 Windows 後首次按下 Win + I 即可秒開",
-        "新增輕量級非提權通訊協定中繼 rws-hotkey.exe --open：從 Smooth 工作列與桌面右鍵觸發 ms-settings: 時直接透過跨權限 Named Pipe 喚醒並切換分頁，繞過 Windows AppInfo 提權代理，實測均值僅 22.4 ms",
+        "系統匣模組新增滑鼠事件歸類、雙擊防抖與「停止後立即重啟系統匣」完整單元測試覆蓋（感謝社群貢獻者 @kindragos 提交 PR #12 / Closes #11）",
     ],
     optimizations: &[
-        "單實例喚醒 IPC 由本機 TCP 連接埠檔重構為 Win32 Named Pipe（雙控制碼零間隙服務 + 跨權限安全描述元），徹底消除殘留連接埠導致的 220–450 ms 逾時空等",
-        "主程式內 IPC 路由接收由 120 ms 輪詢改為事件驅動零延遲阻塞消費，回應降至 <0.5 ms 且消除閒置定時喚醒",
-        "移除首幀算繪前的主執行緒同步阻塞（schtasks /Query、WinRT KeyCredentialManager 與處理程序快照掃描），改於首幀後背景非同步載入；rws-hotkey 冷啟動改為優先使用 CreateProcessW 直啟",
+        "重構系統匣背景執行緒生命週期管理：stop_tray_icon() 同步等待訊息迴圈安全退出並加入啟動競態保護，確保快速切換「背景極速喚醒」時圖示始終可靠重建",
+        "為系統匣左鍵喚醒加入 400ms 防抖機制，並將滑鼠回呼映射抽離為純函式，提升系統匣互動手感與可維護性",
     ],
     fixes: &[
-        "修復 Win + I、Smooth 與桌面右鍵進入設定頁出現 0.5s–1s 延遲的問題（Closes #10）",
-        "修復以視窗標題包含 \"RustWinSettings\" 搜尋主視窗時，誤將瀏覽器 GitHub 分頁或同名資料夾當作主程式喚起的問題（改為嚴格比對處理程序 PID / 映像名稱）",
+        "修復系統匣右鍵選單關閉後偶發殘留前景焦點、導致下次點擊失效或無法再次彈出選單的問題（依微軟 KB135788 於 TrackPopupMenu 後補發 WM_NULL，PR #12）",
+        "修復於「軟體設定 → 啟動與接管」快速關閉再開啟「背景極速喚醒」時，因舊執行緒非同步銷毀導致系統匣圖示遺失的問題（PR #12）",
+        "修復雙擊系統匣圖示時 WM_LBUTTONUP 與 WM_LBUTTONDBLCLK 連續觸發兩次視窗喚醒的問題（PR #12）",
     ],
 };
 
 pub const CURRENT_CHANGELOG_EN: ChangelogEntry = ChangelogEntry {
     version: APP_VERSION,
     date: "2027-01-02",
-    title: "v0.1.6 Instant-Wake Overhaul: 10ms Win+I, 22ms Smooth Relay & 5.5MB Tray Mode",
+    title: "v0.1.7 System Tray Interaction Hardening & Lifecycle Fixes",
     features: &[
-        "Added Instant Wake (Keep Resident in System Tray) mode with a native Win32 system tray icon (thanks @stacer for reporting Issue #10): closing hides to tray and trims working-set RAM to ~5.5 MB via K32EmptyWorkingSet at 0% idle CPU, waking on Win + I in ~10.8 ms (toggleable anytime in App Settings → Startup & Takeover)",
-        "Added --background silent startup pre-warming (logon task without popping a window) and --quit graceful shutdown CLI flag, now integrated into both the installer wizard (checked by default) and the first-run onboarding wizard",
-        "Added lightweight non-elevated URI relay (rws-hotkey.exe --open): Smooth taskbar and Desktop right-click ms-settings: links wake and route the resident elevated app via cross-IL Named Pipe in ~22.4 ms, bypassing Windows AppInfo elevation broker overhead",
+        "Added unit test coverage for tray mouse event mapping, double-click debounce, and immediate stop-then-restart tray recreation (thanks to contributor @kindragos in PR #12 / Closes #11)",
     ],
     optimizations: &[
-        "Replaced the stale-port TCP single-instance IPC with a zero-gap Win32 Named Pipe (D:(A;;GRGW;;;AU)S:(ML;;NW;;;LW)), eliminating 220–450 ms loopback connect timeouts on cold starts",
-        "Replaced the 120 ms polling loop for incoming IPC routes with an event-driven blocking receiver (<0.5 ms wake latency, 0 idle wakeups)",
-        "Removed synchronous UI-thread blockers before first paint (schtasks /Query subprocess, WinRT KeyCredentialManager::IsSupportedAsync(), and Smooth process-snapshot scanning) into post-first-paint background hydration; rws-hotkey now prefers direct CreateProcessW over ShellExecuteW",
+        "Hardened the Win32 tray thread lifecycle: stop_tray_icon() now synchronizes teardown via JoinHandle with a startup stop-flag guard so rapid toggles of Instant Wake reliably recreate the tray icon",
+        "Added 400ms debounce for tray left-click wake events and extracted pure mouse-event classification helpers for cleaner tray interaction handling",
     ],
     fixes: &[
-        "Fixed 0.5s–1s launch delay when opening Settings via Win + I, Smooth, or Desktop context menu (Closes #10)",
-        "Fixed window-title substring matching mistakenly focusing browser tabs or folders containing \"RustWinSettings\" instead of launching/waking the app (now matches strictly by PID / rustwinsettings.exe image path)",
+        "Fixed tray context menu occasionally retaining foreground focus and swallowing the next click or failing to reopen (posted WM_NULL after TrackPopupMenu per Microsoft KB135788, PR #12)",
+        "Fixed tray icon disappearing when rapidly toggling Instant Wake off and back on due to async teardown racing with start_tray_icon() (PR #12)",
+        "Fixed double-clicking the tray icon triggering two consecutive window wake cycles from WM_LBUTTONUP + WM_LBUTTONDBLCLK (PR #12)",
     ],
 };
 

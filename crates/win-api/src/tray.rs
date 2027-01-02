@@ -248,17 +248,17 @@ pub fn start_tray_icon(tx: mpsc::Sender<String>) {
         *guard = Some(tx);
     }
 
-    // Only one tray thread may exist at a time. If a previous thread has already
-    // finished, drop its handle and start a fresh one; if it is still running
-    // (e.g. icon already visible), there is nothing to do.
-    if let Ok(mut slot) = tray_thread_slot().lock() {
-        if let Some(handle) = slot.as_ref()
-            && !handle.is_finished()
-        {
-            return;
-        }
-        *slot = None;
+    // Hold the thread slot lock across the check + spawn + store so an overlapping
+    // `stop_tray_icon` call can never miss the newly spawned handle.
+    let Ok(mut slot) = tray_thread_slot().lock() else {
+        return;
+    };
+    if let Some(handle) = slot.as_ref()
+        && !handle.is_finished()
+    {
+        return;
     }
+    *slot = None;
     TRAY_STOP_REQUESTED.store(false, Ordering::SeqCst);
 
     let handle = std::thread::spawn(|| unsafe {
@@ -315,30 +315,35 @@ pub fn start_tray_icon(tx: mpsc::Sender<String>) {
         TRAY_HWND.store(0, Ordering::SeqCst);
     });
 
-    if let Ok(mut slot) = tray_thread_slot().lock() {
-        *slot = Some(handle);
-    }
+    *slot = Some(handle);
 }
 
 /// Removes the system tray icon cleanly so no ghost icon lingers in the notification area.
 /// Blocks until the tray thread has exited, which guarantees an immediately following
 /// `start_tray_icon` call can create a fresh icon instead of racing with teardown.
 pub fn stop_tray_icon() {
-    TRAY_STOP_REQUESTED.store(true, Ordering::SeqCst);
-    let raw = TRAY_HWND.load(Ordering::SeqCst);
-    if raw != 0 {
-        unsafe {
-            let _ = PostMessageW(
-                Some(HWND(raw as *mut _)),
-                WM_TRAY_STOP,
-                WPARAM(0),
-                LPARAM(0),
-            );
+    let handle = {
+        let Ok(mut slot) = tray_thread_slot().lock() else {
+            return;
+        };
+        TRAY_STOP_REQUESTED.store(true, Ordering::SeqCst);
+        let raw = TRAY_HWND.load(Ordering::SeqCst);
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as *mut _)),
+                    WM_TRAY_STOP,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
         }
-    }
-    let handle = tray_thread_slot().lock().ok().and_then(|mut slot| slot.take());
+        slot.take()
+    };
     if let Some(handle) = handle {
-        let _ = handle.join();
+        if std::thread::current().id() != handle.thread().id() {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -362,14 +367,18 @@ mod tests {
         assert!(should_emit_show(t0 + TRAY_SHOW_DEBOUNCE, Some(t0)));
     }
 
+    static TEST_TRAY_GUARD: Mutex<()> = Mutex::new(());
+
     #[test]
     fn stop_without_started_tray_is_a_noop() {
+        let _g = TEST_TRAY_GUARD.lock().unwrap();
         stop_tray_icon();
         stop_tray_icon();
     }
 
     #[test]
     fn tray_can_be_restarted_immediately_after_stop() {
+        let _g = TEST_TRAY_GUARD.lock().unwrap();
         fn wait_for_hwnd() -> bool {
             for _ in 0..100 {
                 if TRAY_HWND.load(Ordering::SeqCst) != 0 {
